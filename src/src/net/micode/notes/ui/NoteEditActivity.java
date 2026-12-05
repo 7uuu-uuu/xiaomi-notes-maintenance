@@ -175,6 +175,9 @@ public class NoteEditActivity extends Activity implements OnClickListener,
     private WorkingNote mWorkingNote;
 
     private SharedPreferences mSharedPrefs;
+
+    // 本次维护新增（完成Markdown半成品功能）：Markdown 开关持久化键，恢复组员原设计的偏好存储
+    private static final String PREFERENCE_MARKDOWN_MODE = "pref_markdown_mode";
     private int mFontSizeId;
 
     // SharedPreferences 中保存全局正文字号偏好的键名
@@ -374,6 +377,13 @@ public class NoteEditActivity extends Activity implements OnClickListener,
             mNoteEditor.setText("");
             showPasswordUnlockDialog();
             return;
+        }
+        // 本次维护新增（完成Markdown半成品功能）：进入编辑页时按持久化偏好恢复 Markdown 开关，
+        // 使重启应用后渲染状态不丢失
+        boolean prefMarkdown = mSharedPrefs.getBoolean(PREFERENCE_MARKDOWN_MODE, false);
+        if (prefMarkdown != mNoteEditor.isMarkdownEnabled()) {
+            mNoteEditor.setMarkdownEnabled(prefMarkdown);
+            applyMarkdownToChecklistRows(prefMarkdown);
         }
         mNoteEditor.setTextAppearance(this, TextAppearanceResources
                 .getTexAppearanceResource(mFontSizeId));
@@ -1104,6 +1114,8 @@ public class NoteEditActivity extends Activity implements OnClickListener,
             boolean enabled = !mNoteEditor.isMarkdownEnabled();
             mNoteEditor.setMarkdownEnabled(enabled);
             applyMarkdownToChecklistRows(enabled);
+            // 恢复组员原设计：开关状态持久化，应用重启后仍保留
+            mSharedPrefs.edit().putBoolean(PREFERENCE_MARKDOWN_MODE, enabled).commit();
             showToast(enabled ? R.string.toast_markdown_enabled
                     : R.string.toast_markdown_disabled);
         }
