@@ -160,7 +160,8 @@ public class NoteEditActivity extends Activity implements OnClickListener,
 
     private View mFontSizeSelector;
 
-    private EditText mNoteEditor;
+    // 本次维护修改：字段类型由父类 EditText 细化为 NoteEditText，以暴露 Markdown 渲染开关
+    private NoteEditText mNoteEditor;
 
     private View mNoteEditorPanel;
 
@@ -512,7 +513,7 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         mNoteHeaderHolder.tvAlertDate = (TextView) findViewById(R.id.tv_alert_date);
         mNoteHeaderHolder.ibSetBgColor = (ImageView) findViewById(R.id.btn_set_bg_color);
         mNoteHeaderHolder.ibSetBgColor.setOnClickListener(this);
-        mNoteEditor = (EditText) findViewById(R.id.note_edit_view);
+        mNoteEditor = (NoteEditText) findViewById(R.id.note_edit_view);
         mNoteEditorPanel = findViewById(R.id.sv_note_edit);
         mNoteBgColorSelector = findViewById(R.id.note_bg_color_selector);
         for (int id : sBgSelectorBtnsMap.keySet()) {
@@ -1044,6 +1045,9 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         boolean hasPassword = mWorkingNote.hasPassword();
         menu.findItem(R.id.menu_set_password).setVisible(!hasPassword);
         menu.findItem(R.id.menu_remove_password).setVisible(hasPassword);
+        // 本次维护新增（完成Markdown半成品功能）：菜单标题随开关状态切换
+        menu.findItem(R.id.menu_markdown).setTitle(mNoteEditor.isMarkdownEnabled()
+                ? R.string.menu_normal_text : R.string.menu_markdown);
         return true;
     }
 
@@ -1093,8 +1097,33 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         } else if (id == R.id.menu_remove_password) {
             // 本次维护新增（完成密码锁半成品功能）：移除便签密码锁
             showRemovePasswordDialog();
+        } else if (id == R.id.menu_markdown) {
+            // 本次维护新增（完成Markdown半成品功能）：切换Markdown实时渲染。
+            // 渲染引擎在 NoteEditText 中已实现（粗体/斜体/删除线/高亮），
+            // 但原工程无任何调用点，开关永远为关闭，菜单项按下无响应
+            boolean enabled = !mNoteEditor.isMarkdownEnabled();
+            mNoteEditor.setMarkdownEnabled(enabled);
+            applyMarkdownToChecklistRows(enabled);
+            showToast(enabled ? R.string.toast_markdown_enabled
+                    : R.string.toast_markdown_disabled);
         }
         return true;
+    }
+
+    /**
+     * 本次维护新增（完成Markdown半成品功能）：清单模式下把 Markdown 开关同步到所有行编辑框。
+     */
+    private void applyMarkdownToChecklistRows(boolean enabled) {
+        for (int i = 0; i < mEditTextList.getChildCount(); i++) {
+            View row = mEditTextList.getChildAt(i);
+            if (row == null) {
+                continue;
+            }
+            NoteEditText edit = row.findViewById(R.id.et_edit_text);
+            if (edit != null) {
+                edit.setMarkdownEnabled(enabled);
+            }
+        }
     }
 
     /**
@@ -1513,6 +1542,8 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         final NoteEditText edit = (NoteEditText) view.findViewById(R.id.et_edit_text);
         edit.setTextAppearance(this, TextAppearanceResources.getTexAppearanceResource(mFontSizeId));
         CheckBox cb = ((CheckBox) view.findViewById(R.id.cb_edit_item));
+        // 本次维护新增（完成Markdown半成品功能）：清单模式新建行继承当前 Markdown 开关状态
+        edit.setMarkdownEnabled(mNoteEditor.isMarkdownEnabled());
         cb.setOnCheckedChangeListener(new OnCheckedChangeListener() {
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
                 if (isChecked) {
