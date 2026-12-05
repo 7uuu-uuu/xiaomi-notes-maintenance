@@ -7,3 +7,6 @@ project.properties
 .settings/
 .classpath
 .project
+
+# Gradle 构建产物
+build/

@@ -47,23 +47,26 @@ public class NoteItemData {
         NoteColumns.WIDGET_ID,
         NoteColumns.WIDGET_TYPE,
         NoteColumns.DELETED_DATE,
-        // 本次维护新增：置顶标记与标签，用于列表排序与展示
+        // 构建缺陷修复：合并冲突时投影被写入了两份索引声明（PINNED/TAG_LABEL 混入投影头部、
+        // PINNED/PASSWORD 重复出现、DELETED_DATE/PINNED 列索引重复且与投影不匹配），现统一为
+        // 一份完整投影，索引顺序与下方 COLUMN 常量一一对应
+        NoteColumns.ID,
+        NoteColumns.ALERTED_DATE,
+        NoteColumns.BG_COLOR_ID,
+        NoteColumns.CREATED_DATE,
+        NoteColumns.HAS_ATTACHMENT,
+        NoteColumns.MODIFIED_DATE,
+        NoteColumns.NOTES_COUNT,
+        NoteColumns.PARENT_ID,
+        NoteColumns.SNIPPET,
+        NoteColumns.TYPE,
+        NoteColumns.WIDGET_ID,
+        NoteColumns.WIDGET_TYPE,
+        // 本次维护新增：置顶标记、密码锁、回收站删除时间与标签
         NoteColumns.PINNED,
+        NoteColumns.PASSWORD,
+        NoteColumns.DELETED_DATE,
         NoteColumns.TAG_LABEL,
-            NoteColumns.ID,
-            NoteColumns.ALERTED_DATE,
-            NoteColumns.BG_COLOR_ID,
-            NoteColumns.CREATED_DATE,
-            NoteColumns.HAS_ATTACHMENT,
-            NoteColumns.MODIFIED_DATE,
-            NoteColumns.NOTES_COUNT,
-            NoteColumns.PARENT_ID,
-            NoteColumns.SNIPPET,
-            NoteColumns.TYPE,
-            NoteColumns.WIDGET_ID,
-            NoteColumns.WIDGET_TYPE,
-            NoteColumns.PINNED,
-            NoteColumns.PASSWORD,
     };
 
     private static final int ID_COLUMN                    = 0;
@@ -80,10 +83,8 @@ public class NoteItemData {
     private static final int WIDGET_TYPE_COLUMN           = 11;
     private static final int PINNED_COLUMN                = 12;
     private static final int PASSWORD_COLUMN              = 13;
-    private static final int DELETED_DATE_COLUMN          = 12;
-    // 本次维护新增：置顶标记与标签在投影中的列索引
-    private static final int PINNED_COLUMN                = 13;
-    private static final int TAG_COLUMN                   = 14;
+    private static final int DELETED_DATE_COLUMN          = 14;
+    private static final int TAG_COLUMN                   = 15;
 
     private long mId;
     private long mAlertDate;
@@ -110,7 +111,6 @@ public class NoteItemData {
     private boolean mIsOnlyOneItem;
     private boolean mIsOneNoteFollowingFolder;
     private boolean mIsMultiNotesFollowingFolder;
-    private int mPinned;
     private boolean mHasPassword;
 
     /**
@@ -139,7 +139,6 @@ public class NoteItemData {
         mPinned = cursor.getInt(PINNED_COLUMN) > 0;
         String tag = cursor.getString(TAG_COLUMN);
         mTag = tag == null ? "" : tag;
-        mPinned = cursor.getInt(PINNED_COLUMN);
         String passwordStr = cursor.getString(PASSWORD_COLUMN);
         mHasPassword = !TextUtils.isEmpty(passwordStr);
 
@@ -328,19 +327,11 @@ public class NoteItemData {
     }
 
     /**
-     * Check if this note is pinned to the top
-     * @return true if pinned
-     */
-    public boolean isPinned() {
-        return mPinned == 1;
-    }
-
-    /**
      * Get the pinned value
      * @return 1 if pinned, 0 if not
      */
     public int getPinned() {
-        return mPinned;
+        return mPinned ? 1 : 0;
     }
 
     /**

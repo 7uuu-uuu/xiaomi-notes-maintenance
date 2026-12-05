@@ -1,0 +1,9 @@
+# Gradle
+.gradle/
+build/
+
+# 本机 SDK 路径配置，因机器而异，不入库
+local.properties
+
+# IDE 本地配置
+.idea/

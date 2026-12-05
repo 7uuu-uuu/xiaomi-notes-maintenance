@@ -1,0 +1,4 @@
+// 本次维护新增：根构建脚本。实际 Android 构建配置见 src/build.gradle（app 模块）。
+plugins {
+    id 'com.android.application' version '8.7.3' apply false
+}

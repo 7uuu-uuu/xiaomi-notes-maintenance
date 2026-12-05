@@ -38,8 +38,8 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
     // SQLite 数据库文件名
     private static final String DB_NAME = "note.db";
 
-    // 当前数据库结构版本号（V5：在 V4 基础上新增回收站时间字段与历史版本表）
-    private static final int DB_VERSION = 6;
+    // 当前数据库结构版本号（V7：在 V6 基础上新增便签密码锁字段）
+    private static final int DB_VERSION = 7;
 
     /**
      * 数据库表名常量接口，包含 note（便签/文件夹主表）、data（便签内容从表）
@@ -49,6 +49,9 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
         public static final String NOTE = "note";
 
         public static final String DATA = "data";
+
+        // 构建缺陷修复：历史版本表表名常量在合并冲突时丢失，导致 11 处 TABLE.HISTORY 引用无法编译，现补回
+        public static final String HISTORY = "note_history";
     }
 
     private static final String TAG = "NotesDatabaseHelper";
@@ -79,7 +82,10 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
             NoteColumns.DELETED_DATE + " INTEGER NOT NULL DEFAULT 0," +
             // 本次维护新增：置顶标记（1 置顶 / 0 普通）与便签标签（空串表示未打标签）
             NoteColumns.PINNED + " INTEGER NOT NULL DEFAULT 0," +
-            NoteColumns.TAG_LABEL + " TEXT NOT NULL DEFAULT ''" +
+            NoteColumns.TAG_LABEL + " TEXT NOT NULL DEFAULT ''," +
+            // 构建缺陷修复：WorkingNote/NoteItemData 均会读写密码锁字段，建表 SQL 与升级路径
+            // 中却缺失该列，运行时会因查询不存在的列而崩溃，现补齐
+            NoteColumns.PASSWORD + " TEXT NOT NULL DEFAULT ''" +
         ")";
 
     // 创建 data 内容表的 SQL 语句，存储 MIME 类型、所属便签 ID、正文内容及 data1~data5 扩展列
@@ -491,11 +497,11 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
         boolean reCreateTriggers = false;
         boolean skipV2 = false;
 
-        // V1 升级至 V2：直接重建全量最新表结构（已包含 V3~V6 的表结构变更，故标记 skipV2）
+        // V1 升级至 V2：直接重建全量最新表结构（已包含 V3~V7 的表结构变更，故标记 skipV2）
         if (oldVersion == 1) {
             upgradeToV2(db);
             skipV2 = true; // this upgrade including the upgrade from v2 to v3
-            oldVersion = 6;
+            oldVersion = 7;
         }
 
         // 原生 V2 升级至 V3：新增 gtask_id 列与回收站目录，并标记需重建触发器
@@ -521,6 +527,12 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
         // V5 升级至 V6：为 note 表新增置顶标记与标签字段
         if (oldVersion == 5) {
             upgradeToV6(db);
+            oldVersion++;
+        }
+
+        // V6 升级至 V7：为 note 表新增密码锁字段
+        if (oldVersion == 6) {
+            upgradeToV7(db);
             oldVersion++;
         }
 
@@ -610,6 +622,17 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
         db.execSQL("ALTER TABLE " + TABLE.NOTE + " ADD COLUMN " + NoteColumns.PINNED
                 + " INTEGER NOT NULL DEFAULT 0");
         db.execSQL("ALTER TABLE " + TABLE.NOTE + " ADD COLUMN " + NoteColumns.TAG_LABEL
+                + " TEXT NOT NULL DEFAULT ''");
+    }
+
+    /**
+     * 将数据库从 V6 升级到 V7：为 note 表新增密码锁字段。
+     * 文本类型，空串表示未上锁；历史数据自动补齐为空串，无需回填。
+     *
+     * @param db SQLiteDatabase 实例
+     */
+    private void upgradeToV7(SQLiteDatabase db) {
+        db.execSQL("ALTER TABLE " + TABLE.NOTE + " ADD COLUMN " + NoteColumns.PASSWORD
                 + " TEXT NOT NULL DEFAULT ''");
     }
 }
