@@ -35,6 +35,7 @@ import net.micode.notes.data.Notes.HistoryColumns;
 import net.micode.notes.data.Notes.NoteColumns;
 import net.micode.notes.data.NotesDatabaseHelper.TABLE;
 import net.micode.notes.tool.HistoryPolicy;
+import net.micode.notes.tool.VersionSqlBuilder;
 
 
 /**
@@ -468,34 +469,21 @@ public class NotesProvider extends ContentProvider {
 
     /**
      * 将满足指定 ID 及过滤条件的 note 表记录的 version 版本号自增 1。
+     * <p>
+     * 代码质量重构（对应质量分析报告人工走查缺陷 4）：原实现以字符串拼接 SQL，
+     * 并用 {@code replaceFirst("\\?", args)} 把过滤参数原文手工替换进语句，存在 SQL 注入
+     * 隐患且参数值含 {@code $}、{@code \} 等正则特殊字符时会出错；现改用
+     * {@link VersionSqlBuilder} 生成仅含 {@code ?} 占位符的参数化语句，
+     * 参数经 {@code execSQL(sql, bindArgs)} 交由数据库安全绑定。
      *
      * @param id            目标便签 ID（传入 <=0 表示按 selection 批量递增）
      * @param selection     附加过滤条件
      * @param selectionArgs 过滤条件占位参数数组
      */
     private void increaseNoteVersion(long id, String selection, String[] selectionArgs) {
-        StringBuilder sql = new StringBuilder(120);
-        sql.append("UPDATE ");
-        sql.append(TABLE.NOTE);
-        sql.append(" SET ");
-        sql.append(NoteColumns.VERSION);
-        sql.append("=" + NoteColumns.VERSION + "+1 ");
-
-        if (id > 0 || !TextUtils.isEmpty(selection)) {
-            sql.append(" WHERE ");
-        }
-        if (id > 0) {
-            sql.append(NoteColumns.ID + "=" + String.valueOf(id));
-        }
-        if (!TextUtils.isEmpty(selection)) {
-            String selectString = id > 0 ? parseSelection(selection) : selection;
-            for (String args : selectionArgs) {
-                selectString = selectString.replaceFirst("\\?", args);
-            }
-            sql.append(selectString);
-        }
-
-        mHelper.getWritableDatabase().execSQL(sql.toString());
+        VersionSqlBuilder builder = VersionSqlBuilder.buildVersionIncrease(
+                TABLE.NOTE, NoteColumns.VERSION, NoteColumns.ID, id, selection, selectionArgs);
+        mHelper.getWritableDatabase().execSQL(builder.sql(), builder.args());
     }
 
     @Override

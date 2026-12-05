@@ -117,26 +117,31 @@ public abstract class NoteWidgetProvider extends AppWidgetProvider {
                 intent.putExtra(Notes.INTENT_EXTRA_WIDGET_ID, appWidgetIds[i]);
                 intent.putExtra(Notes.INTENT_EXTRA_WIDGET_TYPE, getWidgetType());
 
+                // 缺陷修复：原代码仅在正常分支和多重绑定分支中手动 close()，若中途抛出
+                // RuntimeException 游标将无法释放；现改为 try-finally 确保游标必定关闭。
+                // 同时将多重绑定分支中误写的 return 改为 continue：原 return 会直接终止
+                // 整个 update 方法，导致同一批次中其余小部件全部不再刷新。
                 Cursor c = getNoteWidgetInfo(context, appWidgetIds[i]);
-                // 存在已关联的便签：读取其摘要与背景色，点击动作设为查看该便签
-                if (c != null && c.moveToFirst()) {
-                    if (c.getCount() > 1) {
-                        Log.e(TAG, "Multiple message with same widget id:" + appWidgetIds[i]);
-                        c.close();
-                        return;
+                try {
+                    // 存在已关联的便签：读取其摘要与背景色，点击动作设为查看该便签
+                    if (c != null && c.moveToFirst()) {
+                        if (c.getCount() > 1) {
+                            Log.e(TAG, "Multiple message with same widget id:" + appWidgetIds[i]);
+                            continue;
+                        }
+                        snippet = c.getString(COLUMN_SNIPPET);
+                        bgId = c.getInt(COLUMN_BG_COLOR_ID);
+                        intent.putExtra(Intent.EXTRA_UID, c.getLong(COLUMN_ID));
+                        intent.setAction(Intent.ACTION_VIEW);
+                    } else {
+                        // 尚未关联便签（或原便签已删）：显示提示语，点击动作设为新建并绑定该小部件
+                        snippet = context.getResources().getString(R.string.widget_havenot_content);
+                        intent.setAction(Intent.ACTION_INSERT_OR_EDIT);
                     }
-                    snippet = c.getString(COLUMN_SNIPPET);
-                    bgId = c.getInt(COLUMN_BG_COLOR_ID);
-                    intent.putExtra(Intent.EXTRA_UID, c.getLong(COLUMN_ID));
-                    intent.setAction(Intent.ACTION_VIEW);
-                } else {
-                    // 尚未关联便签（或原便签已删）：显示提示语，点击动作设为新建并绑定该小部件
-                    snippet = context.getResources().getString(R.string.widget_havenot_content);
-                    intent.setAction(Intent.ACTION_INSERT_OR_EDIT);
-                }
-
-                if (c != null) {
-                    c.close();
+                } finally {
+                    if (c != null) {
+                        c.close();
+                    }
                 }
 
                 // 通过子类模板方法获取布局与背景资源，构建跨进程 RemoteViews 并设置点击 PendingIntent
@@ -150,12 +155,16 @@ public abstract class NoteWidgetProvider extends AppWidgetProvider {
                 if (privacyMode) {
                     rv.setTextViewText(R.id.widget_text,
                             context.getString(R.string.widget_under_visit_mode));
+                    // 缺陷修复：Android 12（API 31）起 PendingIntent 必须显式声明可变性标志，
+                    // 否则抛出 IllegalArgumentException 导致应用崩溃；此处补齐 FLAG_IMMUTABLE
                     pendingIntent = PendingIntent.getActivity(context, appWidgetIds[i], new Intent(
-                            context, NotesListActivity.class), PendingIntent.FLAG_UPDATE_CURRENT);
+                            context, NotesListActivity.class),
+                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
                 } else {
                     rv.setTextViewText(R.id.widget_text, snippet);
+                    // 缺陷修复：补齐 FLAG_IMMUTABLE，避免 Android 12+ 上创建 PendingIntent 时崩溃
                     pendingIntent = PendingIntent.getActivity(context, appWidgetIds[i], intent,
-                            PendingIntent.FLAG_UPDATE_CURRENT);
+                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
                 }
 
                 rv.setOnClickPendingIntent(R.id.widget_text, pendingIntent);

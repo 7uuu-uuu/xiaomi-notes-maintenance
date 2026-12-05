@@ -223,35 +223,21 @@ public class TaskList extends Node {
 
     /**
      * 对比本地文件夹游标与云端任务列表时间戳，决定同步动作（文件夹发生双向冲突时优先以本地重命名为准）。
+     * <p>
+     * 代码质量重构（对应质量分析报告人工走查缺陷 2）：原实现的冲突处理分支中 if 与 else
+     * 均返回 SYNC_ACTION_UPDATE_REMOTE，条件判断形同虚设、掩盖了"文件夹冲突以本地为准"的
+     * 策略；现提取为 {@link SyncActionPolicy#decide} 纯函数（可单元测试），行为与原实现完全一致。
      *
      * @param c 指向本地文件夹记录的 Cursor 游标
      * @return SYNC_ACTION_* 同步动作常量
      */
     public int getSyncAction(Cursor c) {
         try {
-            if (c.getInt(SqlNote.LOCAL_MODIFIED_COLUMN) == 0) {
-                // there is no local update
-                if (c.getLong(SqlNote.SYNC_ID_COLUMN) == getLastModified()) {
-                    // no update both side
-                    return SYNC_ACTION_NONE;
-                } else {
-                    // apply remote to local
-                    return SYNC_ACTION_UPDATE_LOCAL;
-                }
-            } else {
-                // validate gtask id
-                if (!c.getString(SqlNote.GTASK_ID_COLUMN).equals(getGid())) {
-                    Log.e(TAG, "gtask id doesn't match");
-                    return SYNC_ACTION_ERROR;
-                }
-                if (c.getLong(SqlNote.SYNC_ID_COLUMN) == getLastModified()) {
-                    // local modification only
-                    return SYNC_ACTION_UPDATE_REMOTE;
-                } else {
-                    // for folder conflicts, just apply local modification
-                    return SYNC_ACTION_UPDATE_REMOTE;
-                }
-            }
+            return SyncActionPolicy.decide(
+                    c.getInt(SqlNote.LOCAL_MODIFIED_COLUMN) != 0,
+                    c.getLong(SqlNote.SYNC_ID_COLUMN),
+                    getLastModified(),
+                    c.getString(SqlNote.GTASK_ID_COLUMN).equals(getGid()));
         } catch (Exception e) {
             Log.e(TAG, e.toString());
             e.printStackTrace();

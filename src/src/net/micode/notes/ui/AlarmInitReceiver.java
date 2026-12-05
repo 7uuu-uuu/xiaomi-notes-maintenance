@@ -66,7 +66,13 @@ public class AlarmInitReceiver extends BroadcastReceiver {
                     long alertDate = c.getLong(COLUMN_ALERTED_DATE);
                     Intent sender = new Intent(context, AlarmReceiver.class);
                     sender.setData(ContentUris.withAppendedId(Notes.CONTENT_NOTE_URI, c.getLong(COLUMN_ID)));
-                    PendingIntent pendingIntent = PendingIntent.getBroadcast(context, 0, sender, 0);
+                    // 缺陷修复：Android 12（API 31）起 PendingIntent 必须显式声明可变性标志，
+                    // 原代码 flags 传 0 会在 Android 12+ 上直接抛异常导致崩溃；
+                    // 同时原代码未带 FLAG_UPDATE_CURRENT，多条便签依次注册闹钟时因
+                    // requestCode 相同而复用首个 PendingIntent 且 Intent 数据不更新，
+                    // 导致除第一条外的便签提醒全部失效，现补齐该标志使每条便签正确注册
+                    PendingIntent pendingIntent = PendingIntent.getBroadcast(context, 0, sender,
+                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
                     AlarmManager alermManager = (AlarmManager) context
                             .getSystemService(Context.ALARM_SERVICE);
                     alermManager.set(AlarmManager.RTC_WAKEUP, alertDate, pendingIntent);
