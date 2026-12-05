@@ -100,7 +100,9 @@ public class DateTimePickerDialog extends AlertDialog implements OnClickListener
             DateUtils.FORMAT_SHOW_YEAR |
             DateUtils.FORMAT_SHOW_DATE |
             DateUtils.FORMAT_SHOW_TIME;
-        flag |= mIs24HourView ? DateUtils.FORMAT_24HOUR : DateUtils.FORMAT_24HOUR;
+        // 缺陷修复：原代码两个分支均返回 FORMAT_24HOUR（复制粘贴遗漏），导致用户
+        // 设置 12 小时制时标题栏仍按 24 小时制显示时间；现将假分支修正为 FORMAT_12HOUR
+        flag |= mIs24HourView ? DateUtils.FORMAT_24HOUR : DateUtils.FORMAT_12HOUR;
         setTitle(DateUtils.formatDateTime(this.getContext(), date, flag));
     }
 

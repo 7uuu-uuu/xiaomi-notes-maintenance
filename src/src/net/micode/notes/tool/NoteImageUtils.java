@@ -109,7 +109,8 @@ public final class NoteImageUtils {
      * 去掉正文中的图片标记，供列表摘要、字数统计等纯文本场景使用。
      */
     public static String stripMarkers(String text) {
-        if (TextUtils.isEmpty(text)) {
+        // 改用纯 Java 判空，避免依赖 android.text.TextUtils，使本方法可在 JVM 单元测试中直接运行
+        if (text == null || text.isEmpty()) {
             return text == null ? "" : text;
         }
         return MARKER_PATTERN.matcher(text).replaceAll(PLACEHOLDER);

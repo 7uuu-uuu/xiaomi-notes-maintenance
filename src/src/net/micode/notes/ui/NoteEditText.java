@@ -138,17 +138,14 @@ public class NoteEditText extends EditText {
     public NoteEditText(Context context) {
         super(context, null);
         mIndex = 0;
+        // 构建缺陷修复：与其余两个构造器保持一致，统一在构造器中注册 Markdown 监听器，
+        // 避免依赖 setter 注册导致重复 addTextChangedListener（文本变化回调会触发两次）
+        initMarkdown();
     }
 
     // 更新当前编辑框在清单列表中的行号索引
     public void setIndex(int index) {
         mIndex = index;
-    }
-
-    // 注册文本行增删与内容变化监听器
-    public void setOnTextViewChangeListener(OnTextViewChangeListener listener) {
-        mOnTextViewChangeListener = listener;
-        initMarkdown();
     }
 
     // XML 布局解析时调用的双参构造方法
@@ -167,9 +164,7 @@ public class NoteEditText extends EditText {
         addTextChangedListener(mMarkdownTextWatcher);
     }
 
-    public void setIndex(int index) {
-        mIndex = index;
-    }
+    // 构建缺陷修复：此处原有与上方重复定义的 setIndex 方法（合并冲突时两侧均被保留），已删除
 
     public void setMarkdownEnabled(boolean enabled) {
         if (mMarkdownEnabled == enabled) return;
@@ -279,6 +274,7 @@ public class NoteEditText extends EditText {
         }
     }
 
+    // 注册文本行增删与内容变化监听器
     public void setOnTextViewChangeListener(OnTextViewChangeListener listener) {
         mOnTextViewChangeListener = listener;
     }

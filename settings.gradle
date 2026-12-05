@@ -1,0 +1,27 @@
+// 本次维护新增：Gradle 构建入口。原仓库为 Eclipse 风格目录结构，缺少构建脚本，
+// 导致 Android Studio 无法识别为 Android 工程而无法编译运行；本文件建立 Gradle 工程，
+// 将 src/ 目录映射为 app 模块（映射关系见 src/build.gradle 中的 sourceSets）。
+pluginManagement {
+    repositories {
+        // 国内镜像前置，加速依赖下载；失败时回退到官方源
+        maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
+        maven { url 'https://maven.aliyun.com/repository/google' }
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        maven { url 'https://maven.aliyun.com/repository/google' }
+        maven { url 'https://maven.aliyun.com/repository/public' }
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = 'xiaomi-notes-maintenance'
+include ':app'
+project(':app').projectDir = new File(settingsDir, 'src')

@@ -32,7 +32,7 @@ import net.micode.notes.tool.DataUtils;
  * 对通话便签关联查询电话号码与通讯录联系人姓名，并计算该项在列表中的首/中/末/紧随文件夹位置状态。
  */
 public class NoteItemData {
-    // 便签主列表查询 note 表时使用的 13 列字段投影数组及下方对应的游标列索引常量
+    // 便签主列表查询 note 表时使用的 16 列字段投影数组及下方对应的游标列索引常量
     static final String [] PROJECTION = new String [] {
         NoteColumns.ID,
         NoteColumns.ALERTED_DATE,
@@ -46,24 +46,11 @@ public class NoteItemData {
         NoteColumns.TYPE,
         NoteColumns.WIDGET_ID,
         NoteColumns.WIDGET_TYPE,
-        NoteColumns.DELETED_DATE,
-        // 本次维护新增：置顶标记与标签，用于列表排序与展示
+        // 本次维护新增：置顶标记、密码锁、回收站删除时间与标签
         NoteColumns.PINNED,
+        NoteColumns.PASSWORD,
+        NoteColumns.DELETED_DATE,
         NoteColumns.TAG_LABEL,
-            NoteColumns.ID,
-            NoteColumns.ALERTED_DATE,
-            NoteColumns.BG_COLOR_ID,
-            NoteColumns.CREATED_DATE,
-            NoteColumns.HAS_ATTACHMENT,
-            NoteColumns.MODIFIED_DATE,
-            NoteColumns.NOTES_COUNT,
-            NoteColumns.PARENT_ID,
-            NoteColumns.SNIPPET,
-            NoteColumns.TYPE,
-            NoteColumns.WIDGET_ID,
-            NoteColumns.WIDGET_TYPE,
-            NoteColumns.PINNED,
-            NoteColumns.PASSWORD,
     };
 
     private static final int ID_COLUMN                    = 0;
@@ -80,10 +67,8 @@ public class NoteItemData {
     private static final int WIDGET_TYPE_COLUMN           = 11;
     private static final int PINNED_COLUMN                = 12;
     private static final int PASSWORD_COLUMN              = 13;
-    private static final int DELETED_DATE_COLUMN          = 12;
-    // 本次维护新增：置顶标记与标签在投影中的列索引
-    private static final int PINNED_COLUMN                = 13;
-    private static final int TAG_COLUMN                   = 14;
+    private static final int DELETED_DATE_COLUMN          = 14;
+    private static final int TAG_COLUMN                   = 15;
 
     private long mId;
     private long mAlertDate;
@@ -110,7 +95,6 @@ public class NoteItemData {
     private boolean mIsOnlyOneItem;
     private boolean mIsOneNoteFollowingFolder;
     private boolean mIsMultiNotesFollowingFolder;
-    private int mPinned;
     private boolean mHasPassword;
 
     /**
@@ -139,7 +123,6 @@ public class NoteItemData {
         mPinned = cursor.getInt(PINNED_COLUMN) > 0;
         String tag = cursor.getString(TAG_COLUMN);
         mTag = tag == null ? "" : tag;
-        mPinned = cursor.getInt(PINNED_COLUMN);
         String passwordStr = cursor.getString(PASSWORD_COLUMN);
         mHasPassword = !TextUtils.isEmpty(passwordStr);
 
@@ -328,19 +311,11 @@ public class NoteItemData {
     }
 
     /**
-     * Check if this note is pinned to the top
-     * @return true if pinned
-     */
-    public boolean isPinned() {
-        return mPinned == 1;
-    }
-
-    /**
      * Get the pinned value
      * @return 1 if pinned, 0 if not
      */
     public int getPinned() {
-        return mPinned;
+        return mPinned ? 1 : 0;
     }
 
     /**

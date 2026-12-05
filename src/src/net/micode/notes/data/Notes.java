@@ -253,6 +253,14 @@ public class Notes {
          */
         // 本次维护新增：便签标签，空串表示未打标签；标签用于列表筛选
         public static final String TAG_LABEL = "tag";
+
+        /**
+         * The password hash for locking a note. Empty string means no lock.
+         * <P> Type : TEXT </P>
+         */
+        // 构建缺陷修复：密码锁为 note 表的列，原合并误将常量放入 HistoryColumns，导致
+        // WorkingNote/NoteItemData 引用 NoteColumns.PASSWORD 时无法编译；现移回 NoteColumns
+        public static final String PASSWORD = "password";
     }
 
     /**
@@ -295,18 +303,8 @@ public class Notes {
         // 该版本被归档的时间戳（单位：毫秒）
         public static final String SAVED_DATE = "saved_date";
 
-        /**
-         * Whether the note is pinned to the top of the list.
-         * 1 means pinned, 0 means not pinned.
-         * <P> Type : INTEGER </P>
-         */
-        public static final String PINNED = "pinned";
-
-        /**
-         * The password hash for locking a note. Empty string means no lock.
-         * <P> Type : TEXT </P>
-         */
-        public static final String PASSWORD = "password";
+        // 构建缺陷修复：原合并误将 note 表的 PINNED/PASSWORD 常量复制进历史表接口，
+        // 历史表实际不含这两列，现删除（真正的定义见上方 NoteColumns）
     }
 
     /**

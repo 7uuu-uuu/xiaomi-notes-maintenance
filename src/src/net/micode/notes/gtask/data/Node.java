@@ -27,32 +27,25 @@ import org.json.JSONObject;
  * 并声明了本地数据库与远端 JSON 之间双向转换及同步动作判定的 6 个抽象方法。
  */
 public abstract class Node {
-    // 同步动作常量：本地与云端均无变化，无需同步
-    public static final int SYNC_ACTION_NONE = 0;
+    // 本次维护重构：同步动作常量统一收归 SyncActionPolicy 定义（纯逻辑类，便于单元测试），
+    // 此处保留同名常量引用以兼容 Task/TaskList/GTaskManager 等既有调用方，数值不变
+    public static final int SYNC_ACTION_NONE = SyncActionPolicy.ACTION_NONE;
 
-    // 同步动作常量：本地新增节点，需在云端创建对应节点
-    public static final int SYNC_ACTION_ADD_REMOTE = 1;
+    public static final int SYNC_ACTION_ADD_REMOTE = SyncActionPolicy.ACTION_ADD_REMOTE;
 
-    // 同步动作常量：云端新增节点，需在本地数据库插入记录
-    public static final int SYNC_ACTION_ADD_LOCAL = 2;
+    public static final int SYNC_ACTION_ADD_LOCAL = SyncActionPolicy.ACTION_ADD_LOCAL;
 
-    // 同步动作常量：本地已删除节点，需同步删除云端节点
-    public static final int SYNC_ACTION_DEL_REMOTE = 3;
+    public static final int SYNC_ACTION_DEL_REMOTE = SyncActionPolicy.ACTION_DEL_REMOTE;
 
-    // 同步动作常量：云端已删除节点，需同步删除本地记录
-    public static final int SYNC_ACTION_DEL_LOCAL = 4;
+    public static final int SYNC_ACTION_DEL_LOCAL = SyncActionPolicy.ACTION_DEL_LOCAL;
 
-    // 同步动作常量：仅本地有修改，需将本地内容推送更新至云端
-    public static final int SYNC_ACTION_UPDATE_REMOTE = 5;
+    public static final int SYNC_ACTION_UPDATE_REMOTE = SyncActionPolicy.ACTION_UPDATE_REMOTE;
 
-    // 同步动作常量：仅云端有修改，需将云端内容拉取覆盖至本地
-    public static final int SYNC_ACTION_UPDATE_LOCAL = 6;
+    public static final int SYNC_ACTION_UPDATE_LOCAL = SyncActionPolicy.ACTION_UPDATE_LOCAL;
 
-    // 同步动作常量：本地与云端同时发生修改，产生双向更新冲突
-    public static final int SYNC_ACTION_UPDATE_CONFLICT = 7;
+    public static final int SYNC_ACTION_UPDATE_CONFLICT = SyncActionPolicy.ACTION_UPDATE_CONFLICT;
 
-    // 同步动作常量：同步校验异常或发生错误
-    public static final int SYNC_ACTION_ERROR = 8;
+    public static final int SYNC_ACTION_ERROR = SyncActionPolicy.ACTION_ERROR;
 
     // 节点在 Google Task 服务端的全局唯一 ID（gid）
     private String mGid;

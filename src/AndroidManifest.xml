@@ -79,9 +79,12 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- 安全加固：对应质量分析报告 SonarQube S5332（未授权广播接收器暴露）。小部件更新/
+             删除/隐私模式广播均由系统发出，系统可向未导出组件投递广播，因此导出为 false
+             即可正常工作，同时避免第三方应用伪造广播越权触发小部件更新 -->
         <receiver
             android:name=".widget.NoteWidgetProvider_2x"
-            android:exported="true"
+            android:exported="false"
             android:label="@string/app_widget2x2">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -96,7 +99,7 @@
 
         <receiver
             android:name=".widget.NoteWidgetProvider_4x"
-            android:exported="true"
+            android:exported="false"
             android:label="@string/app_widget4x4">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -109,9 +112,11 @@
                 android:resource="@xml/widget_4x_info" />
         </receiver>
 
+        <!-- 安全加固：开机自检仅接收系统受保护的 BOOT_COMPLETED 广播，系统可向未导出
+             组件投递系统广播，无需对外开放 -->
         <receiver
             android:name=".ui.AlarmInitReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>

@@ -35,6 +35,7 @@ import net.micode.notes.data.Notes.HistoryColumns;
 import net.micode.notes.data.Notes.NoteColumns;
 import net.micode.notes.data.NotesDatabaseHelper.TABLE;
 import net.micode.notes.tool.HistoryPolicy;
+import net.micode.notes.tool.VersionSqlBuilder;
 
 
 /**
@@ -112,8 +113,11 @@ public class NotesProvider extends ContentProvider {
         + ", n." + NoteColumns.MODIFIED_DATE + ", n." + NoteColumns.NOTES_COUNT
         + ", n." + NoteColumns.PARENT_ID + ", n." + NoteColumns.SNIPPET + ", n." + NoteColumns.TYPE
         + ", n." + NoteColumns.WIDGET_ID + ", n." + NoteColumns.WIDGET_TYPE
-        + ", n." + NoteColumns.DELETED_DATE + ", n." + NoteColumns.PINNED
-        + ", n." + NoteColumns.TAG_LABEL
+        // 缺陷修复：本查询为 rawQuery，返回列不经过调用方投影而由此处决定，因此列的个数与
+        // 顺序必须与 NoteItemData.PROJECTION 完全一致；原实现缺 PASSWORD 列且
+        // DELETED_DATE/PINNED/TAG_LABEL 顺序错位，导致列表读取第 15 列时越界闪退
+        + ", n." + NoteColumns.PINNED + ", n." + NoteColumns.PASSWORD
+        + ", n." + NoteColumns.DELETED_DATE + ", n." + NoteColumns.TAG_LABEL
         + " FROM " + TABLE.NOTE + " n LEFT JOIN " + TABLE.DATA + " d ON d."
         + DataColumns.NOTE_ID + "=n." + NoteColumns.ID
         + " AND d." + DataColumns.MIME_TYPE + "='" + Notes.TextNote.CONTENT_ITEM_TYPE + "'"
@@ -468,34 +472,21 @@ public class NotesProvider extends ContentProvider {
 
     /**
      * 将满足指定 ID 及过滤条件的 note 表记录的 version 版本号自增 1。
+     * <p>
+     * 代码质量重构（对应质量分析报告人工走查缺陷 4）：原实现以字符串拼接 SQL，
+     * 并用 {@code replaceFirst("\\?", args)} 把过滤参数原文手工替换进语句，存在 SQL 注入
+     * 隐患且参数值含 {@code $}、{@code \} 等正则特殊字符时会出错；现改用
+     * {@link VersionSqlBuilder} 生成仅含 {@code ?} 占位符的参数化语句，
+     * 参数经 {@code execSQL(sql, bindArgs)} 交由数据库安全绑定。
      *
      * @param id            目标便签 ID（传入 <=0 表示按 selection 批量递增）
      * @param selection     附加过滤条件
      * @param selectionArgs 过滤条件占位参数数组
      */
     private void increaseNoteVersion(long id, String selection, String[] selectionArgs) {
-        StringBuilder sql = new StringBuilder(120);
-        sql.append("UPDATE ");
-        sql.append(TABLE.NOTE);
-        sql.append(" SET ");
-        sql.append(NoteColumns.VERSION);
-        sql.append("=" + NoteColumns.VERSION + "+1 ");
-
-        if (id > 0 || !TextUtils.isEmpty(selection)) {
-            sql.append(" WHERE ");
-        }
-        if (id > 0) {
-            sql.append(NoteColumns.ID + "=" + String.valueOf(id));
-        }
-        if (!TextUtils.isEmpty(selection)) {
-            String selectString = id > 0 ? parseSelection(selection) : selection;
-            for (String args : selectionArgs) {
-                selectString = selectString.replaceFirst("\\?", args);
-            }
-            sql.append(selectString);
-        }
-
-        mHelper.getWritableDatabase().execSQL(sql.toString());
+        VersionSqlBuilder builder = VersionSqlBuilder.buildVersionIncrease(
+                TABLE.NOTE, NoteColumns.VERSION, NoteColumns.ID, id, selection, selectionArgs);
+        mHelper.getWritableDatabase().execSQL(builder.sql(), builder.args());
     }
 
     @Override

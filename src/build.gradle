@@ -1,0 +1,68 @@
+// 本次维护新增：app 模块构建脚本。原仓库为 Eclipse 风格目录（AndroidManifest.xml、src/、res/
+// 直接位于本目录），通过 sourceSets 将其映射为标准 Android 工程结构，无需移动任何源码。
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'net.micode.notes'
+    compileSdk 35
+    buildToolsVersion '36.0.0'
+
+    // 构建缺陷修复：GTask 云同步使用的是 Apache HttpClient（org.apache.http.*），
+    // 该库自 Android 6.0(API 23) 起已从 SDK 移除，需显式引入 legacy 支持库方可编译
+    useLibrary 'org.apache.http.legacy'
+
+    defaultConfig {
+        applicationId 'net.micode.notes'
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['src']
+            res.srcDirs = ['res']
+        }
+        test {
+            java.srcDirs = ['test']
+        }
+        androidTest {
+            java.srcDirs = ['androidTest']
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    testOptions {
+        unitTests {
+            // JVM 本地单元测试遇到 android.jar 桩方法（如 TextUtils.isEmpty）时返回默认值
+            // 而非抛出异常，使纯逻辑类可以在无设备环境下直接运行单元测试
+            returnDefaultValues = true
+        }
+    }
+
+    lint {
+        // 课程维护项目：允许 lint 告警不阻断构建
+        abortOnError false
+    }
+}
+
+dependencies {
+    // 拍照/文件分享用 FileProvider 所需（AndroidManifest 中已注册 androidx FileProvider）
+    implementation 'androidx.core:core:1.13.1'
+
+    // JVM 本地单元测试（src/test，无需设备即可运行）
+    testImplementation 'junit:junit:4.13.2'
+
+    // 设备端插桩测试（src/androidTest，需模拟器或真机）
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+}

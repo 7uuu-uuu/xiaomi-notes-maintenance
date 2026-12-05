@@ -154,6 +154,10 @@
     <string name="password_removed">Password removed</string>
     <string name="password_incorrect">Incorrect password</string>
     <string name="note_locked">This note is locked</string>
+    <!-- 本次维护新增（完成密码锁半成品功能） -->
+    <string name="password_empty">Password cannot be empty</string>
+    <string name="dialog_remove_password_message">Enter the current password to confirm removal</string>
+    <string name="locked_note_placeholder">🔒 Encrypted</string>
 
     <!-- Markdown feature strings -->
     <string name="menu_markdown">Markdown mode</string>
@@ -161,10 +165,9 @@
     <string name="toast_markdown_enabled">Markdown mode enabled</string>
     <string name="toast_markdown_disabled">Markdown mode disabled</string>
 
-    <!-- Trash feature strings -->
+    <!-- Trash feature strings（trash_folder_name 与 menu_restore 在本文件上方已定义，
+         此处原有重复定义会导致 AAPT2 资源合并报错，已删除） -->
     <string name="menu_trash">Trash</string>
-    <string name="trash_folder_name">Trash</string>
-    <string name="menu_restore">Restore</string>
     <string name="menu_delete_permanently">Delete permanently</string>
     <string name="alert_message_restore">Restore this note to root folder?</string>
     <string name="alert_message_delete_permanently">Permanently delete this note? This cannot be undone.</string>
@@ -194,8 +197,7 @@
     <string name="sort_by_modified">Last modified</string>
     <string name="sort_by_created">Date created</string>
     <string name="sort_dialog_title">Sort notes by</string>
-    <string name="menu_pin">Pin to top</string>
-    <string name="menu_unpin">Unpin</string>
+    <!-- menu_pin 与 menu_unpin 在本文件上方已定义，原有重复定义会导致 AAPT2 资源合并报错，已删除 -->
     <string name="menu_tag">Tag</string>
     <string name="menu_filter_tag">Filter by tag</string>
     <string name="tag_dialog_title">Note tag</string>

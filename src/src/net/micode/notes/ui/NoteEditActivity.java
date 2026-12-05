@@ -73,6 +73,7 @@ import net.micode.notes.model.WorkingNote.NoteSettingChangedListener;
 import net.micode.notes.tool.DataUtils;
 import net.micode.notes.tool.HistoryPolicy;
 import net.micode.notes.tool.NoteImageUtils;
+import net.micode.notes.tool.NotePasswordUtils;
 import net.micode.notes.tool.NoteTextUtils;
 import net.micode.notes.tool.ResourceParser;
 import net.micode.notes.tool.ResourceParser.TextAppearanceResources;
@@ -159,7 +160,8 @@ public class NoteEditActivity extends Activity implements OnClickListener,
 
     private View mFontSizeSelector;
 
-    private EditText mNoteEditor;
+    // 本次维护修改：字段类型由父类 EditText 细化为 NoteEditText，以暴露 Markdown 渲染开关
+    private NoteEditText mNoteEditor;
 
     private View mNoteEditorPanel;
 
@@ -208,6 +210,11 @@ public class NoteEditActivity extends Activity implements OnClickListener,
     // 从搜索结果跳转进入时携带的用户搜索关键词（用于正文高亮显示）
     private String mUserQuery;
     private Pattern mPattern;
+
+    // 本次维护新增（完成密码锁半成品功能）：已上锁便签在通过密码验证前不渲染正文；
+    // 当前弹出的密码对话框引用，退出页面时需关闭以防窗口泄漏
+    private boolean mPasswordVerified;
+    private AlertDialog mPasswordDialog;
 
     @Override
     /**
@@ -342,6 +349,8 @@ public class NoteEditActivity extends Activity implements OnClickListener,
             return false;
         }
         mWorkingNote.setOnSettingStatusChangedListener(this);
+        // 本次维护新增：切换或新开便签时重置密码验证状态，已上锁便签必须重新验证
+        mPasswordVerified = false;
         return true;
     }
 
@@ -359,6 +368,13 @@ public class NoteEditActivity extends Activity implements OnClickListener,
      * 设置标题栏与编辑区背景色、格式化最后修改时间，并更新闹钟提醒头部栏。
      */
     private void initNoteScreen() {
+        // 本次维护新增：密码锁保护——未通过验证前不渲染正文内容（含图片与高亮），
+        // 防止明文在密码对话框背后可见；验证通过后重新走本方法完成完整渲染
+        if (mWorkingNote.hasPassword() && !mPasswordVerified) {
+            mNoteEditor.setText("");
+            showPasswordUnlockDialog();
+            return;
+        }
         mNoteEditor.setTextAppearance(this, TextAppearanceResources
                 .getTexAppearanceResource(mFontSizeId));
         if (mWorkingNote.getCheckListMode() == TextNote.MODE_CHECK_LIST) {
@@ -497,7 +513,7 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         mNoteHeaderHolder.tvAlertDate = (TextView) findViewById(R.id.tv_alert_date);
         mNoteHeaderHolder.ibSetBgColor = (ImageView) findViewById(R.id.btn_set_bg_color);
         mNoteHeaderHolder.ibSetBgColor.setOnClickListener(this);
-        mNoteEditor = (EditText) findViewById(R.id.note_edit_view);
+        mNoteEditor = (NoteEditText) findViewById(R.id.note_edit_view);
         mNoteEditorPanel = findViewById(R.id.sv_note_edit);
         mNoteBgColorSelector = findViewById(R.id.note_bg_color_selector);
         for (int id : sBgSelectorBtnsMap.keySet()) {
@@ -908,6 +924,11 @@ public class NoteEditActivity extends Activity implements OnClickListener,
      * 回收前先摘掉编辑区上的 ImageSpan，防止已回收的位图仍被绘制。
      */
     protected void onDestroy() {
+        // 本次维护新增：关闭尚未关闭的密码对话框，防止窗口泄漏
+        if (mPasswordDialog != null && mPasswordDialog.isShowing()) {
+            mPasswordDialog.dismiss();
+        }
+        mPasswordDialog = null;
         if (mNoteEditor != null) {
             Editable text = mNoteEditor.getText();
             if (text != null) {
@@ -1019,6 +1040,14 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         } else {
             menu.findItem(R.id.menu_delete_remind).setVisible(false);
         }
+        // 本次维护新增（完成密码锁半成品功能）：两个密码菜单项按当前状态二选一显示，
+        // 原实现同时显示且均无点击处理
+        boolean hasPassword = mWorkingNote.hasPassword();
+        menu.findItem(R.id.menu_set_password).setVisible(!hasPassword);
+        menu.findItem(R.id.menu_remove_password).setVisible(hasPassword);
+        // 本次维护新增（完成Markdown半成品功能）：菜单标题随开关状态切换
+        menu.findItem(R.id.menu_markdown).setTitle(mNoteEditor.isMarkdownEnabled()
+                ? R.string.menu_normal_text : R.string.menu_markdown);
         return true;
     }
 
@@ -1062,8 +1091,39 @@ public class NoteEditActivity extends Activity implements OnClickListener,
             setReminder();
         } else if (id == R.id.menu_delete_remind) {
             mWorkingNote.setAlertDate(0, false);
+        } else if (id == R.id.menu_set_password) {
+            // 本次维护新增（完成密码锁半成品功能）：设置便签密码锁
+            showSetPasswordDialog();
+        } else if (id == R.id.menu_remove_password) {
+            // 本次维护新增（完成密码锁半成品功能）：移除便签密码锁
+            showRemovePasswordDialog();
+        } else if (id == R.id.menu_markdown) {
+            // 本次维护新增（完成Markdown半成品功能）：切换Markdown实时渲染。
+            // 渲染引擎在 NoteEditText 中已实现（粗体/斜体/删除线/高亮），
+            // 但原工程无任何调用点，开关永远为关闭，菜单项按下无响应
+            boolean enabled = !mNoteEditor.isMarkdownEnabled();
+            mNoteEditor.setMarkdownEnabled(enabled);
+            applyMarkdownToChecklistRows(enabled);
+            showToast(enabled ? R.string.toast_markdown_enabled
+                    : R.string.toast_markdown_disabled);
         }
         return true;
+    }
+
+    /**
+     * 本次维护新增（完成Markdown半成品功能）：清单模式下把 Markdown 开关同步到所有行编辑框。
+     */
+    private void applyMarkdownToChecklistRows(boolean enabled) {
+        for (int i = 0; i < mEditTextList.getChildCount(); i++) {
+            View row = mEditTextList.getChildAt(i);
+            if (row == null) {
+                continue;
+            }
+            NoteEditText edit = row.findViewById(R.id.et_edit_text);
+            if (edit != null) {
+                edit.setMarkdownEnabled(enabled);
+            }
+        }
     }
 
     /**
@@ -1158,6 +1218,121 @@ public class NoteEditActivity extends Activity implements OnClickListener,
     }
 
     /**
+     * 本次维护新增（完成密码锁半成品功能）：弹出"设置密码"对话框。
+     * 采用双重输入防误输；明文不落库，仅以 SHA-256 摘要存储（见 {@link NotePasswordUtils}）。
+     */
+    private void showSetPasswordDialog() {
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        container.setPadding(pad, pad / 2, pad, 0);
+        final EditText input = buildPasswordInput();
+        final EditText confirm = buildPasswordInput();
+        container.addView(input);
+        container.addView(confirm);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.dialog_set_password_title)
+                .setView(container)
+                .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        String raw = input.getText().toString();
+                        if (raw.length() == 0) {
+                            showToast(R.string.password_empty);
+                            return;
+                        }
+                        if (!raw.equals(confirm.getText().toString())) {
+                            showToast(R.string.password_not_match);
+                            return;
+                        }
+                        mWorkingNote.setPassword(NotePasswordUtils.hash(raw));
+                        saveNote();
+                        showToast(R.string.password_set_success);
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .create();
+        showAndTrackPasswordDialog(dialog);
+    }
+
+    /**
+     * 本次维护新增（完成密码锁半成品功能）：弹出"移除密码"对话框，需先验证当前密码。
+     */
+    private void showRemovePasswordDialog() {
+        final EditText input = buildPasswordInput();
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.dialog_confirm_password_title)
+                .setMessage(R.string.dialog_remove_password_message)
+                .setView(input)
+                .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (NotePasswordUtils.verify(input.getText().toString(),
+                                mWorkingNote.getPassword())) {
+                            mWorkingNote.setPassword("");
+                            saveNote();
+                            showToast(R.string.password_removed);
+                        } else {
+                            showToast(R.string.password_incorrect);
+                        }
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .create();
+        showAndTrackPasswordDialog(dialog);
+    }
+
+    /**
+     * 本次维护新增（完成密码锁半成品功能）：弹出解锁验证对话框。
+     * 不可取消（取消即退出页面）；验证通过后重新渲染正文内容，验证失败直接退出。
+     */
+    private void showPasswordUnlockDialog() {
+        final EditText input = buildPasswordInput();
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.dialog_password_title)
+                .setMessage(R.string.note_locked)
+                .setView(input)
+                .setCancelable(false)
+                .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (NotePasswordUtils.verify(input.getText().toString(),
+                                mWorkingNote.getPassword())) {
+                            mPasswordVerified = true;
+                            initNoteScreen();
+                        } else {
+                            showToast(R.string.password_incorrect);
+                            finish();
+                        }
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        finish();
+                    }
+                })
+                .create();
+        showAndTrackPasswordDialog(dialog);
+    }
+
+    /**
+     * 本次维护新增（完成密码锁半成品功能）：创建密码输入框（密文显示 + 提示语）。
+     */
+    private EditText buildPasswordInput() {
+        EditText input = new EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setHint(R.string.hint_password);
+        return input;
+    }
+
+    /**
+     * 本次维护新增（完成密码锁半成品功能）：显示密码对话框并登记引用，避免页面销毁时窗口泄漏。
+     */
+    private void showAndTrackPasswordDialog(AlertDialog dialog) {
+        mPasswordDialog = dialog;
+        dialog.show();
+    }
+
+    /**
      * 弹出自定义日期时间选择对话框 DateTimePickerDialog，用户确认后为当前便签设置定时提醒。
      */
     private void setReminder() {
@@ -1235,7 +1410,10 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         if (mWorkingNote.getNoteId() > 0) {
             Intent intent = new Intent(this, AlarmReceiver.class);
             intent.setData(ContentUris.withAppendedId(Notes.CONTENT_NOTE_URI, mWorkingNote.getNoteId()));
-            PendingIntent pendingIntent = PendingIntent.getBroadcast(this, 0, intent, 0);
+            // 缺陷修复：Android 12+ 上 PendingIntent flags 为 0 会抛 IllegalArgumentException，
+            // 补齐 FLAG_IMMUTABLE 与 FLAG_UPDATE_CURRENT，保证重复设置提醒时 Intent 数据被更新
+            PendingIntent pendingIntent = PendingIntent.getBroadcast(this, 0, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             AlarmManager alarmManager = ((AlarmManager) getSystemService(ALARM_SERVICE));
             showAlertHeader();
             if(!set) {
@@ -1364,6 +1542,8 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         final NoteEditText edit = (NoteEditText) view.findViewById(R.id.et_edit_text);
         edit.setTextAppearance(this, TextAppearanceResources.getTexAppearanceResource(mFontSizeId));
         CheckBox cb = ((CheckBox) view.findViewById(R.id.cb_edit_item));
+        // 本次维护新增（完成Markdown半成品功能）：清单模式新建行继承当前 Markdown 开关状态
+        edit.setMarkdownEnabled(mNoteEditor.isMarkdownEnabled());
         cb.setOnCheckedChangeListener(new OnCheckedChangeListener() {
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
                 if (isChecked) {
@@ -1431,6 +1611,11 @@ public class NoteEditActivity extends Activity implements OnClickListener,
      * @return 若清单模式下至少包含一个已勾选项则返回 true，否则返回 false
      */
     private boolean getWorkingText() {
+        // 本次维护新增（完成密码锁半成品功能）：锁定未验证期间编辑区显示为空，
+        // 此时禁止把空内容写回便签，否则退出页面会把真实正文覆盖成空串造成数据丢失
+        if (mWorkingNote.hasPassword() && !mPasswordVerified) {
+            return false;
+        }
         boolean hasChecked = false;
         if (mWorkingNote.getCheckListMode() == TextNote.MODE_CHECK_LIST) {
             StringBuilder sb = new StringBuilder();
