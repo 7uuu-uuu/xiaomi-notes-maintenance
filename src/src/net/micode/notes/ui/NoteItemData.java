@@ -32,24 +32,8 @@ import net.micode.notes.tool.DataUtils;
  * 对通话便签关联查询电话号码与通讯录联系人姓名，并计算该项在列表中的首/中/末/紧随文件夹位置状态。
  */
 public class NoteItemData {
-    // 便签主列表查询 note 表时使用的 13 列字段投影数组及下方对应的游标列索引常量
+    // 便签主列表查询 note 表时使用的 16 列字段投影数组及下方对应的游标列索引常量
     static final String [] PROJECTION = new String [] {
-        NoteColumns.ID,
-        NoteColumns.ALERTED_DATE,
-        NoteColumns.BG_COLOR_ID,
-        NoteColumns.CREATED_DATE,
-        NoteColumns.HAS_ATTACHMENT,
-        NoteColumns.MODIFIED_DATE,
-        NoteColumns.NOTES_COUNT,
-        NoteColumns.PARENT_ID,
-        NoteColumns.SNIPPET,
-        NoteColumns.TYPE,
-        NoteColumns.WIDGET_ID,
-        NoteColumns.WIDGET_TYPE,
-        NoteColumns.DELETED_DATE,
-        // 构建缺陷修复：合并冲突时投影被写入了两份索引声明（PINNED/TAG_LABEL 混入投影头部、
-        // PINNED/PASSWORD 重复出现、DELETED_DATE/PINNED 列索引重复且与投影不匹配），现统一为
-        // 一份完整投影，索引顺序与下方 COLUMN 常量一一对应
         NoteColumns.ID,
         NoteColumns.ALERTED_DATE,
         NoteColumns.BG_COLOR_ID,

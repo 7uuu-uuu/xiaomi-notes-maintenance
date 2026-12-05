@@ -174,8 +174,15 @@ public class NotesListItem extends LinearLayout {
                 mAlert.setVisibility(View.VISIBLE);
                 mAlert.setImageResource(R.drawable.ic_folder);
             } else {
-                // 本次维护新增：搜索结果中对命中的关键词做底色+改色高亮
-                mTitle.setText(highlight(context, DataUtils.getFormattedSnippet(data.getSnippet())));
+                // 本次维护新增（完成密码锁半成品功能）：已上锁便签的列表摘要不显示明文，
+                // 以"已加密"占位；正文内容只在通过密码验证后的编辑页展示
+                if (data.hasPassword()) {
+                    mTitle.setText(context.getString(R.string.locked_note_placeholder));
+                } else {
+                    // 搜索结果中对命中的关键词做底色+改色高亮
+                    mTitle.setText(highlight(context,
+                            DataUtils.getFormattedSnippet(data.getSnippet())));
+                }
                 if (data.hasAlert()) {
                     mAlert.setImageResource(R.drawable.ic_clock);
                     mAlert.setVisibility(View.VISIBLE);

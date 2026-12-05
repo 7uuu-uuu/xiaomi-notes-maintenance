@@ -387,7 +387,9 @@ public class WorkingNote {
      * @return 需要保存返回 true，否则返回 false
      */
     private boolean isWorthSaving() {
-        if (mIsDeleted || (!existInDatabase() && TextUtils.isEmpty(mContent))
+        // 本次维护新增（完成密码锁半成品功能）：仅有密码而无正文的新便签同样需要保存，
+        // 否则空便签上开启密码锁后不落库，重新进入时锁不生效
+        if (mIsDeleted || (!existInDatabase() && TextUtils.isEmpty(mContent) && !hasPassword())
                 || (existInDatabase() && !mNote.isLocalModified())) {
             return false;
         } else {

@@ -154,6 +154,10 @@
     <string name="password_removed">Password removed</string>
     <string name="password_incorrect">Incorrect password</string>
     <string name="note_locked">This note is locked</string>
+    <!-- 本次维护新增（完成密码锁半成品功能） -->
+    <string name="password_empty">Password cannot be empty</string>
+    <string name="dialog_remove_password_message">Enter the current password to confirm removal</string>
+    <string name="locked_note_placeholder">🔒 Encrypted</string>
 
     <!-- Markdown feature strings -->
     <string name="menu_markdown">Markdown mode</string>

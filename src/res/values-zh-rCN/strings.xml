@@ -184,4 +184,19 @@
     <string name="image_no_camera">设备上没有可用的相机应用</string>
     <string name="image_list_mode_unsupported">清单模式下暂不支持插入图片，请切换到普通模式</string>
     <string name="image_placeholder">[图片]</string>
+    <!-- 本次维护新增（完成密码锁半成品功能）：便签密码锁文案 -->
+    <string name="menu_set_password">设置密码锁</string>
+    <string name="menu_remove_password">移除密码锁</string>
+    <string name="dialog_password_title">输入密码</string>
+    <string name="dialog_set_password_title">设置密码</string>
+    <string name="dialog_confirm_password_title">确认密码</string>
+    <string name="hint_password">请输入密码</string>
+    <string name="password_not_match">两次输入的密码不一致</string>
+    <string name="password_set_success">密码锁已开启</string>
+    <string name="password_removed">密码锁已移除</string>
+    <string name="password_incorrect">密码错误</string>
+    <string name="note_locked">该便签已上锁，请输入密码查看内容</string>
+    <string name="password_empty">密码不能为空</string>
+    <string name="dialog_remove_password_message">请输入当前密码以确认移除</string>
+    <string name="locked_note_placeholder">🔒 已加密</string>
 </resources>
