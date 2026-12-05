@@ -113,8 +113,11 @@ public class NotesProvider extends ContentProvider {
         + ", n." + NoteColumns.MODIFIED_DATE + ", n." + NoteColumns.NOTES_COUNT
         + ", n." + NoteColumns.PARENT_ID + ", n." + NoteColumns.SNIPPET + ", n." + NoteColumns.TYPE
         + ", n." + NoteColumns.WIDGET_ID + ", n." + NoteColumns.WIDGET_TYPE
-        + ", n." + NoteColumns.DELETED_DATE + ", n." + NoteColumns.PINNED
-        + ", n." + NoteColumns.TAG_LABEL
+        // 缺陷修复：本查询为 rawQuery，返回列不经过调用方投影而由此处决定，因此列的个数与
+        // 顺序必须与 NoteItemData.PROJECTION 完全一致；原实现缺 PASSWORD 列且
+        // DELETED_DATE/PINNED/TAG_LABEL 顺序错位，导致列表读取第 15 列时越界闪退
+        + ", n." + NoteColumns.PINNED + ", n." + NoteColumns.PASSWORD
+        + ", n." + NoteColumns.DELETED_DATE + ", n." + NoteColumns.TAG_LABEL
         + " FROM " + TABLE.NOTE + " n LEFT JOIN " + TABLE.DATA + " d ON d."
         + DataColumns.NOTE_ID + "=n." + NoteColumns.ID
         + " AND d." + DataColumns.MIME_TYPE + "='" + Notes.TextNote.CONTENT_ITEM_TYPE + "'"

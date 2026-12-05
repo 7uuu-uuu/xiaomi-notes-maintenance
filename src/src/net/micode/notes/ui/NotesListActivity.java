@@ -535,7 +535,12 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
                 deleteItem.setTitle(R.string.menu_delete_forever);
                 mMoveMenu.setVisible(false);
                 menu.findItem(R.id.restore).setOnMenuItemClickListener(this);
-            } else if (mFocusNoteDataItem.getParentId() == Notes.ID_CALL_RECORD_FOLDER
+            // 缺陷修复：多选入口已改为菜单项启动（startActionMode），此时可能从未长按过
+            // 列表项，mFocusNoteDataItem 为 null；判空后回退到当前目录上下文判断，
+            // 避免 NullPointerException 闪退
+            } else if ((mFocusNoteDataItem != null
+                            && mFocusNoteDataItem.getParentId() == Notes.ID_CALL_RECORD_FOLDER)
+                    || mCurrentFolderId == Notes.ID_CALL_RECORD_FOLDER
                     || DataUtils.getUserFolderCount(mContentResolver) == 0) {
                 mMoveMenu.setVisible(false);
             } else {
