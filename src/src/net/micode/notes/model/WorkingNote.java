@@ -77,6 +77,8 @@ public class WorkingNote {
     private boolean mIsDeleted;
 
     private int mPinned;
+    // 本次维护 V8 新增：收藏标记，1 已收藏 / 0 未收藏
+    private int mFavorite;
 
     private String mPassword;
 
@@ -103,7 +105,9 @@ public class WorkingNote {
             NoteColumns.WIDGET_TYPE,
             NoteColumns.MODIFIED_DATE,
             NoteColumns.PINNED,
-            NoteColumns.PASSWORD
+            NoteColumns.PASSWORD,
+            // 本次维护 V8 新增：收藏标记（追加在末尾，保持既有索引不变）
+            NoteColumns.FAVORITE
     };
 
     // DATA_PROJECTION 与 NOTE_PROJECTION 各字段对应的游标列索引常量
@@ -131,6 +135,8 @@ public class WorkingNote {
 
     private static final int NOTE_PASSWORD_COLUMN = 7;
 
+    private static final int NOTE_FAVORITE_COLUMN = 8;
+
     // New note construct
     /**
      * 私有构造方法：用于在指定文件夹下创建一条尚未落库的新便签对象。
@@ -149,6 +155,7 @@ public class WorkingNote {
         mMode = 0;
         mWidgetType = Notes.TYPE_WIDGET_INVALIDE;
         mPinned = 0;
+        mFavorite = 0;
         mPassword = "";
     }
 
@@ -187,6 +194,7 @@ public class WorkingNote {
                 mAlertDate = cursor.getLong(NOTE_ALERTED_DATE_COLUMN);
                 mModifiedDate = cursor.getLong(NOTE_MODIFIED_DATE_COLUMN);
                 mPinned = cursor.getInt(NOTE_PINNED_COLUMN);
+                mFavorite = cursor.getInt(NOTE_FAVORITE_COLUMN);
                 mPassword = cursor.getString(NOTE_PASSWORD_COLUMN);
             }
             cursor.close();
@@ -613,6 +621,27 @@ public class WorkingNote {
         if (pinned != mPinned) {
             mPinned = pinned;
             mNote.setNoteValue(NoteColumns.PINNED, String.valueOf(mPinned));
+        }
+    }
+
+    /**
+     * 本次维护 V8 新增：获取便签的收藏状态。
+     *
+     * @return 1 表示已收藏，0 表示未收藏
+     */
+    public int getFavorite() {
+        return mFavorite;
+    }
+
+    /**
+     * 本次维护 V8 新增：修改便签的收藏状态。只改 note 记录里的标记，正文与排序不受影响。
+     *
+     * @param favorite 1 收藏，0 取消收藏
+     */
+    public void setFavorite(int favorite) {
+        if (favorite != mFavorite) {
+            mFavorite = favorite;
+            mNote.setNoteValue(NoteColumns.FAVORITE, String.valueOf(mFavorite));
         }
     }
 

@@ -23,12 +23,14 @@ import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.OperationApplicationException;
 import android.database.Cursor;
+import android.net.Uri;
 import android.os.RemoteException;
 import android.text.TextUtils;
 import android.util.Log;
 
 import net.micode.notes.data.Notes;
 import net.micode.notes.data.Notes.CallNote;
+import net.micode.notes.data.Notes.DataColumns;
 import net.micode.notes.data.Notes.NoteColumns;
 import net.micode.notes.ui.NotesListAdapter.AppWidgetAttribute;
 
@@ -345,6 +347,34 @@ public class DataUtils {
         int updated = 0;
         for (long id : ids) {
             // 只对普通便签生效：先确认类型再更新，避免误改系统文件夹
+            if (visibleInNoteDatabase(resolver, id, Notes.TYPE_NOTE)) {
+                updated += resolver.update(ContentUris.withAppendedId(Notes.CONTENT_NOTE_URI, id),
+                        values, null, null);
+            }
+        }
+        return updated > 0;
+    }
+
+    /**
+     * 本次维护 V8 新增：批量设置/取消便签收藏。
+     * 与置顶一样只改标记字段，不触碰正文，因此无需标记 local_modified。
+     * 收藏与置顶是两个独立字段，取消置顶不会影响收藏状态。
+     *
+     * @param resolver ContentResolver 实例
+     * @param ids      待处理的便签 ID 集合
+     * @param favorite true 收藏，false 取消收藏
+     * @return 至少更新成功一条返回 true，否则返回 false
+     */
+    public static boolean setNotesFavorite(ContentResolver resolver, HashSet<Long> ids,
+            boolean favorite) {
+        if (ids == null || ids.size() == 0) {
+            return true;
+        }
+        ContentValues values = new ContentValues();
+        values.put(NoteColumns.FAVORITE, favorite ? 1 : 0);
+        int updated = 0;
+        for (long id : ids) {
+            // 只对普通便签生效，避免把文件夹或系统目录误加入收藏夹
             if (visibleInNoteDatabase(resolver, id, Notes.TYPE_NOTE)) {
                 updated += resolver.update(ContentUris.withAppendedId(Notes.CONTENT_NOTE_URI, id),
                         values, null, null);
@@ -704,5 +734,142 @@ public class DataUtils {
             snippet = snippet.substring(0, index);
         }
         return snippet;
+    }
+
+    // 本次维护新增：复制便签时 note 表需要读取的列（按固定顺序取下标，避免投影错位）
+    private static final String[] DUPLICATE_NOTE_PROJECTION = {
+            NoteColumns.PARENT_ID,          // 0
+            NoteColumns.BG_COLOR_ID,        // 1
+            NoteColumns.HAS_ATTACHMENT,     // 2
+            NoteColumns.PINNED,             // 3
+            NoteColumns.TAG_LABEL,          // 4
+            NoteColumns.PASSWORD,           // 5
+            NoteColumns.SNIPPET,            // 6
+            NoteColumns.TYPE,               // 7
+            NoteColumns.FAVORITE            // 8（追加在末尾，保持既有下标不变）
+    };
+
+    // 本次维护新增：复制便签时 data 表需要读取的列（正文与清单模式均在此表中）
+    private static final String[] DUPLICATE_DATA_PROJECTION = {
+            DataColumns.MIME_TYPE,          // 0
+            DataColumns.CONTENT,            // 1
+            DataColumns.DATA1,              // 2
+            DataColumns.DATA2,              // 3
+            DataColumns.DATA3,              // 4
+            DataColumns.DATA4,              // 5
+            DataColumns.DATA5               // 6
+    };
+
+    /**
+     * 本次维护新增：复制一条普通便签（note 元信息行 + data 正文行），返回新便签 ID，失败返回 -1。
+     * <p>
+     * 复制策略：保留原便签所在目录、背景色、标签、置顶状态、收藏状态与密码锁，正文与清单模式完整复制，
+     * 标题追加调用方传入的“副本”前缀；创建/修改时间重置为当前时刻并标记为本地修改。
+     * 有意不复制：提醒时间（否则会出现两条内容相同的闹钟）、桌面小部件绑定、
+     * 云同步标识（让副本作为新的本地便签另行同步）、回收站时间。
+     *
+     * @param resolver    内容解析器
+     * @param noteId      源便签 ID
+     * @param titlePrefix 新便签标题前缀，如“（副本）”；为 null 时不追加
+     * @return 新便签 ID；源便签不存在、不是普通便签或写入失败时返回 -1
+     */
+    public static long duplicateNote(ContentResolver resolver, long noteId, String titlePrefix) {
+        if (resolver == null || noteId <= 0) {
+            Log.d(TAG, "invalid note id when duplicating: " + noteId);
+            return -1;
+        }
+        long now = System.currentTimeMillis();
+        Cursor noteCursor = null;
+        Cursor dataCursor = null;
+        try {
+            noteCursor = resolver.query(ContentUris.withAppendedId(Notes.CONTENT_NOTE_URI, noteId),
+                    DUPLICATE_NOTE_PROJECTION, null, null, null);
+            if (noteCursor == null || !noteCursor.moveToFirst()) {
+                Log.d(TAG, "source note not found, id:" + noteId);
+                return -1;
+            }
+            int type = noteCursor.getInt(7);
+            if (type != Notes.TYPE_NOTE) {
+                // 文件夹与系统目录不参与复制，避免产生结构异常的目录副本
+                Log.d(TAG, "only text note can be duplicated, type:" + type);
+                return -1;
+            }
+
+            ContentValues noteValues = new ContentValues();
+            noteValues.put(NoteColumns.PARENT_ID, noteCursor.getLong(0));
+            noteValues.put(NoteColumns.BG_COLOR_ID, noteCursor.getInt(1));
+            noteValues.put(NoteColumns.HAS_ATTACHMENT, noteCursor.getInt(2));
+            noteValues.put(NoteColumns.PINNED, noteCursor.getInt(3));
+            // 本次维护 V8 新增：收藏状态一并复制，副本同样出现在收藏夹里
+            noteValues.put(NoteColumns.FAVORITE, noteCursor.getInt(8));
+            noteValues.put(NoteColumns.TAG_LABEL, noteCursor.getString(4));
+            noteValues.put(NoteColumns.PASSWORD, noteCursor.getString(5));
+            noteValues.put(NoteColumns.TYPE, Notes.TYPE_NOTE);
+            String snippet = noteCursor.getString(6);
+            noteValues.put(NoteColumns.SNIPPET,
+                    TextUtils.isEmpty(titlePrefix) ? snippet : titlePrefix + snippet);
+            noteValues.put(NoteColumns.NOTES_COUNT, 0);
+            noteValues.put(NoteColumns.CREATED_DATE, now);
+            noteValues.put(NoteColumns.MODIFIED_DATE, now);
+            noteValues.put(NoteColumns.ALERTED_DATE, 0);
+            noteValues.put(NoteColumns.DELETED_DATE, 0);
+            // 置顶挂在便签自身，副本沿用原值；小部件绑定必须重置为无效
+            noteValues.put(NoteColumns.WIDGET_ID, -1);
+            noteValues.put(NoteColumns.WIDGET_TYPE, Notes.TYPE_WIDGET_INVALIDE);
+            noteValues.put(NoteColumns.LOCAL_MODIFIED, 1);
+
+            Uri newNoteUri = resolver.insert(Notes.CONTENT_NOTE_URI, noteValues);
+            if (newNoteUri == null) {
+                Log.e(TAG, "insert duplicated note failed, id:" + noteId);
+                return -1;
+            }
+            long newNoteId = ContentUris.parseId(newNoteUri);
+            if (newNoteId <= 0) {
+                Log.e(TAG, "insert duplicated note returned invalid id:" + newNoteId);
+                return -1;
+            }
+
+            // 逐行复制正文数据（普通文本与清单模式都存放在 data 表，清单模式体现在 DATA1）
+            dataCursor = resolver.query(Notes.CONTENT_DATA_URI, DUPLICATE_DATA_PROJECTION,
+                    DataColumns.NOTE_ID + "=?", new String[] { String.valueOf(noteId) }, null);
+            if (dataCursor != null) {
+                while (dataCursor.moveToNext()) {
+                    ContentValues dataValues = new ContentValues();
+                    dataValues.put(DataColumns.NOTE_ID, newNoteId);
+                    dataValues.put(DataColumns.MIME_TYPE, dataCursor.getString(0));
+                    dataValues.put(DataColumns.CONTENT, dataCursor.getString(1));
+                    dataValues.put(DataColumns.DATA1, dataCursor.getInt(2));
+                    dataValues.put(DataColumns.DATA2, dataCursor.getInt(3));
+                    dataValues.put(DataColumns.DATA3, dataCursor.getString(4));
+                    dataValues.put(DataColumns.DATA4, dataCursor.getString(5));
+                    dataValues.put(DataColumns.DATA5, dataCursor.getString(6));
+                    dataValues.put(DataColumns.CREATED_DATE, now);
+                    dataValues.put(DataColumns.MODIFIED_DATE, now);
+                    resolver.insert(Notes.CONTENT_DATA_URI, dataValues);
+                }
+            }
+
+            // data 表上的 update_note_content_on_insert 触发器会用正文回写 note.snippet，
+            // 会把上面设置的“（副本）”前缀覆盖掉，因此复制完正文后再单独修正一次摘要，
+            // 保证列表里能一眼分清原便签与副本（正文本身保持原样，不带前缀）。
+            if (!TextUtils.isEmpty(titlePrefix) && !TextUtils.isEmpty(snippet)) {
+                ContentValues summaryValues = new ContentValues();
+                summaryValues.put(NoteColumns.SNIPPET, titlePrefix + snippet);
+                resolver.update(ContentUris.withAppendedId(Notes.CONTENT_NOTE_URI, newNoteId),
+                        summaryValues, null, null);
+            }
+            return newNoteId;
+        } catch (Exception e) {
+            // 复制失败时不让异常冒到界面层，交由调用方按 -1 提示失败
+            Log.e(TAG, "duplicate note failed: " + e);
+            return -1;
+        } finally {
+            if (noteCursor != null) {
+                noteCursor.close();
+            }
+            if (dataCursor != null) {
+                dataCursor.close();
+            }
+        }
     }
 }

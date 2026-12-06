@@ -57,6 +57,8 @@ public class NotesListItem extends LinearLayout {
     private CheckBox mCheckBox;
     // 本次维护新增：置顶图钉与标签小条
     private ImageView mPinned;
+    // 本次维护 V8 新增：收藏星星图标
+    private ImageView mFavorite;
     private TextView mTag;
     // 本次维护新增：搜索态下需要高亮的关键词
     private String mHighlightKeyword;
@@ -82,6 +84,7 @@ public class NotesListItem extends LinearLayout {
         mCallName = (TextView) findViewById(R.id.tv_name);
         mCheckBox = (CheckBox) findViewById(android.R.id.checkbox);
         mPinned = (ImageView) findViewById(R.id.iv_pinned);
+        mFavorite = (ImageView) findViewById(R.id.iv_favorite);
         mTag = (TextView) findViewById(R.id.tv_tag);
         // 本次维护新增：行内菜单按钮，点击事件交给列表 Activity 统一处理
         mMenuButton = findViewById(R.id.btn_item_menu);
@@ -200,6 +203,8 @@ public class NotesListItem extends LinearLayout {
             // 本次维护新增：多选模式下隐藏行内菜单按钮，避免与复选框挤在一起
             mMenuButton.setVisibility(choiceMode ? View.GONE : View.VISIBLE);
             mPinned.setVisibility(data.isPinned() ? View.VISIBLE : View.GONE);
+            // 本次维护 V8 新增：标题前的收藏星星
+            mFavorite.setVisibility(data.isFavorite() ? View.VISIBLE : View.GONE);
             String tag = data.getTag();
             if (tag != null && tag.length() > 0) {
                 mTag.setText(tag);
@@ -210,6 +215,7 @@ public class NotesListItem extends LinearLayout {
         } else {
             mMenuButton.setVisibility(View.GONE);
             mPinned.setVisibility(View.GONE);
+            mFavorite.setVisibility(View.GONE);
             mTag.setVisibility(View.GONE);
         }
 

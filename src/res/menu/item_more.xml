@@ -4,9 +4,20 @@
     <item
         android:id="@+id/item_pin"
         android:title="@string/menu_pin" />
+    <!-- 本次维护 V8 新增：收藏 / 取消收藏（与置顶相互独立） -->
+    <item
+        android:id="@+id/item_favorite"
+        android:title="@string/menu_favorite_note" />
     <item
         android:id="@+id/item_tag"
         android:title="@string/menu_tag" />
+    <!-- 本次维护新增：复制便签与移动到指定文件夹 -->
+    <item
+        android:id="@+id/item_copy"
+        android:title="@string/item_copy" />
+    <item
+        android:id="@+id/item_move"
+        android:title="@string/item_move" />
     <item
         android:id="@+id/item_multi_select"
         android:title="@string/menu_multi_select" />

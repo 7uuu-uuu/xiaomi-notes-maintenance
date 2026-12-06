@@ -72,6 +72,7 @@ import net.micode.notes.gtask.remote.GTaskSyncService;
 import net.micode.notes.model.WorkingNote;
 import net.micode.notes.tool.BackupUtils;
 import net.micode.notes.tool.DataUtils;
+import net.micode.notes.tool.FavoritePolicy;
 import net.micode.notes.tool.TrashPolicy;
 import net.micode.notes.tool.ResourceParser;
 import net.micode.notes.ui.NotesListAdapter.AppWidgetAttribute;
@@ -121,7 +122,9 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
      * 回收站文件夹。回收站为本次维护新增状态，用于区分删除语义（软删除 / 恢复 / 彻底删除）。
      */
     private enum ListEditState {
-        NOTE_LIST, SUB_FOLDER, CALL_RECORD_FOLDER, TRASH_FOLDER
+        NOTE_LIST, SUB_FOLDER, CALL_RECORD_FOLDER, TRASH_FOLDER,
+        // 本次维护新增：收藏夹是跨文件夹的虚拟视图，不属于任何真实目录
+        FAVORITE
     };
 
     // 当前界面所处的列表浏览状态
@@ -217,6 +220,11 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
             + NoteColumns.ID + "=" + Notes.ID_CALL_RECORD_FOLDER + " AND "
             + NoteColumns.NOTES_COUNT + ">0)" + " OR ("
             + NoteColumns.ID + "=" + Notes.ID_TRASH_FOLER + ")";
+
+    // 本次维护新增：收藏夹视图的 SQL 过滤条件。收藏夹不按 parent_id 过滤，
+    // 而是把全部目录中“已收藏且未被移入回收站”的普通便签汇总到一起，
+    // 具体的判定规则集中在 FavoritePolicy 中，便于单元测试与后续调整。
+    private static final String FAVORITE_SELECTION = FavoritePolicy.buildSelection();
 
     // 跳转 NoteEditActivity 打开已有便签（102）和新建便签（103）的请求码常量
     private final static int REQUEST_CODE_OPEN_NODE = 102;
@@ -745,6 +753,64 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
     }
 
     /**
+     * 本次维护新增：把指定便签移动到某个文件夹的目标选择对话框（供单条便签行内菜单使用）。
+     * 目标列表由用户文件夹与“全部便签”根目录组成，排除回收站与便签当前所在目录。
+     */
+    private void showMoveToFolderDialog(final HashSet<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return;
+        }
+        String selection = NoteColumns.TYPE + "=? AND " + NoteColumns.PARENT_ID + "<>? AND "
+                + NoteColumns.ID + "<>?";
+        // 位于子文件夹时把根目录（全部便签）也作为可选落点，便于把便签移出文件夹
+        if (mCurrentFolderId != Notes.ID_ROOT_FOLDER) {
+            selection = "(" + selection + ") OR (" + NoteColumns.ID + "="
+                    + Notes.ID_ROOT_FOLDER + ")";
+        }
+        String[] selectionArgs = new String[] {
+                String.valueOf(Notes.TYPE_FOLDER),
+                String.valueOf(Notes.ID_TRASH_FOLER),
+                String.valueOf(mCurrentFolderId)
+        };
+        final Cursor cursor = mContentResolver.query(Notes.CONTENT_NOTE_URI,
+                FoldersListAdapter.PROJECTION, selection, selectionArgs,
+                NoteColumns.MODIFIED_DATE + " DESC");
+        if (cursor == null || cursor.getCount() == 0) {
+            if (cursor != null) {
+                cursor.close();
+            }
+            Toast.makeText(NotesListActivity.this, R.string.move_no_target_folder,
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final FoldersListAdapter adapter = new FoldersListAdapter(this, cursor);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle(R.string.menu_title_select_folder);
+        builder.setAdapter(adapter, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dialog, int which) {
+                long targetFolderId = adapter.getItemId(which);
+                if (!DataUtils.batchMoveToFolder(mContentResolver, ids, targetFolderId)) {
+                    Toast.makeText(NotesListActivity.this, R.string.move_note_failed,
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                Toast.makeText(NotesListActivity.this,
+                        getString(R.string.format_move_notes_to_folder, ids.size(),
+                                adapter.getFolderName(NotesListActivity.this, which)),
+                        Toast.LENGTH_SHORT).show();
+                startAsyncNotesListQuery();
+            }
+        });
+        // 对话框关闭后统一释放游标，避免适配器持有的 Cursor 泄漏
+        builder.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            public void onDismiss(DialogInterface dialog) {
+                cursor.close();
+            }
+        });
+        builder.show();
+    }
+
+    /**
      * 本次维护新增：批量设置标签输入框。单条便签时预填现有标签，留空提交即清除标签。
      */
     private void showTagInputDialog(final HashSet<Long> ids) {
@@ -1023,19 +1089,38 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
             return;
         }
 
-        String selection = (mCurrentFolderId == Notes.ID_ROOT_FOLDER) ? ROOT_FOLDER_SELECTION
-                : NORMAL_SELECTION;
-        String[] selectionArgs = new String[] { String.valueOf(mCurrentFolderId) };
+        String selection;
+        String[] selectionArgs;
+        if (mState == ListEditState.FAVORITE) {
+            // 本次维护新增：收藏夹跨目录聚合，不能用 parent_id 条件限定
+            selection = FAVORITE_SELECTION;
+            selectionArgs = null;
+        } else {
+            selection = (mCurrentFolderId == Notes.ID_ROOT_FOLDER) ? ROOT_FOLDER_SELECTION
+                    : NORMAL_SELECTION;
+            selectionArgs = new String[] { String.valueOf(mCurrentFolderId) };
+        }
 
         // 本次维护新增：按标签筛选时，在原有目录条件后追加 tag 等值条件
         if (!TextUtils.isEmpty(mTagFilter)) {
             selection = "(" + selection + ") AND " + NoteColumns.TAG_LABEL + "=?";
-            selectionArgs = new String[] { String.valueOf(mCurrentFolderId), mTagFilter };
+            if (selectionArgs == null) {
+                // 收藏夹本身没有目录参数，标签条件即为唯一参数
+                selectionArgs = new String[] { mTagFilter };
+            } else {
+                selectionArgs = new String[] { selectionArgs[0], mTagFilter };
+            }
         }
 
-        // 回收站内按进入回收站的时间倒序展示；其余目录按“文件夹前置 + 置顶优先 + 时间倒序”
+        // 回收站内按进入回收站的时间倒序展示；收藏夹内全部为置顶便签，按时间倒序即可；
+        // 其余目录按“文件夹前置 + 置顶优先 + 时间倒序”
         String sortOrder;
-        if (mCurrentFolderId == Notes.ID_TRASH_FOLER) {
+        if (mState == ListEditState.FAVORITE) {
+            boolean byCreatedInFavorite = PreferenceManager.getDefaultSharedPreferences(this)
+                    .getBoolean(PREFERENCE_SORT_BY_CREATED, false);
+            sortOrder = (byCreatedInFavorite ? NoteColumns.CREATED_DATE
+                    : NoteColumns.MODIFIED_DATE) + " DESC," + NoteColumns.ID + " DESC";
+        } else if (mCurrentFolderId == Notes.ID_TRASH_FOLER) {
             sortOrder = NoteColumns.DELETED_DATE + " DESC," + NoteColumns.ID + " DESC";
         } else {
             boolean byCreated = PreferenceManager.getDefaultSharedPreferences(this)
@@ -1090,6 +1175,10 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
             mEmptyView.setVisibility(View.VISIBLE);
         } else if (!TextUtils.isEmpty(mTagFilter)) {
             mEmptyView.setText(R.string.tag_filter_no_result);
+            mEmptyView.setVisibility(View.VISIBLE);
+        } else if (mState == ListEditState.FAVORITE) {
+            // 本次维护新增：收藏夹为空时说明如何加入，避免用户以为是加载失败
+            mEmptyView.setText(R.string.favorite_empty);
             mEmptyView.setVisibility(View.VISIBLE);
         } else {
             mEmptyView.setVisibility(View.GONE);
@@ -1370,6 +1459,32 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
     }
 
     /**
+     * 本次维护新增：进入“收藏夹”虚拟视图。
+     * 收藏夹不是数据库中的真实文件夹，而是把全部目录下“已收藏且未进入回收站”的普通便签
+     * 按时间倒序汇总展示，因此不受当前目录限制；行内菜单或编辑页点“收藏”即加入，
+     * 点“取消收藏”即移出。收藏与置顶是两个独立标记，互不影响。
+     */
+    private void openFavoriteView() {
+        mState = ListEditState.FAVORITE;
+        // 收藏夹不对应任何真实目录，统一按根目录处理，保证“新建便签”“移动”等操作有明确落点
+        mCurrentFolderId = Notes.ID_ROOT_FOLDER;
+        mTagFilter = "";
+        if (mSearchActive) {
+            mSearchActive = false;
+            mKeyword = "";
+            mSearchInput.setText("");
+            mSearchBar.setVisibility(View.GONE);
+        }
+        mTitleBarLayout.setVisibility(View.VISIBLE);
+        mBtnBack.setVisibility(View.VISIBLE);
+        // 收藏夹是跨目录的汇总视图，不提供“在当前目录新建便签”的入口
+        mAddNewNote.setVisibility(View.GONE);
+        mTitleBar.setText(R.string.favorite_folder_name);
+        mBaseTitle = mTitleBar.getText().toString();
+        startAsyncNotesListQuery();
+    }
+
+    /**
      * 本次美化新增：从任意子目录（普通文件夹 / 通话便签 / 回收站）统一返回根目录主列表。
      * 标题栏保持在根目录显示“全部便签”，仅隐藏返回箭头。
      */
@@ -1621,6 +1736,9 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
                     GTaskSyncService.isSyncing() ? R.string.menu_sync_cancel : R.string.menu_sync);
         } else if (mState == ListEditState.SUB_FOLDER) {
             getMenuInflater().inflate(R.menu.sub_folder, menu);
+        } else if (mState == ListEditState.FAVORITE) {
+            // 本次维护新增：收藏夹视图沿用于目录菜单（仅含“新建便签”），不提供目录级操作
+            getMenuInflater().inflate(R.menu.sub_folder, menu);
         } else if (mState == ListEditState.CALL_RECORD_FOLDER) {
             getMenuInflater().inflate(R.menu.call_record_folder, menu);
         } else if (mState == ListEditState.TRASH_FOLDER) {
@@ -1665,6 +1783,9 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         } else if (id == R.id.menu_layout_mode) {
             // 本次维护新增：单列 / 双列视图切换
             toggleViewMode();
+        } else if (id == R.id.menu_favorite) {
+            // 本次维护新增：进入收藏夹虚拟视图
+            openFavoriteView();
         }
         return true;
     }
@@ -1767,6 +1888,7 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
                     case SUB_FOLDER:
                     case CALL_RECORD_FOLDER:
                     case TRASH_FOLDER:
+                    case FAVORITE:
                         if (item.getType() == Notes.TYPE_NOTE) {
                             openNode(item);
                         } else {
@@ -1880,6 +2002,7 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         }
         final long noteId = data.getId();
         final boolean pinned = data.isPinned();
+        final boolean favorite = data.isFavorite();
         final int itemPosition = position;
         final HashSet<Long> ids = new HashSet<Long>();
         ids.add(noteId);
@@ -1889,6 +2012,11 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         MenuItem pinItem = popup.getMenu().findItem(R.id.item_pin);
         if (pinItem != null) {
             pinItem.setTitle(pinned ? R.string.menu_unpin : R.string.menu_pin);
+        }
+        // 本次维护 V8 新增：收藏菜单项按当前状态显示“收藏”或“取消收藏”
+        MenuItem favoriteItem = popup.getMenu().findItem(R.id.item_favorite);
+        if (favoriteItem != null) {
+            favoriteItem.setTitle(favorite ? R.string.menu_unfavorite : R.string.menu_favorite_note);
         }
         popup.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
             public boolean onMenuItemClick(MenuItem item) {
@@ -1901,8 +2029,34 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
                         startAsyncNotesListQuery();
                     }
                     return true;
+                } else if (itemId == R.id.item_favorite) {
+                    // 本次维护 V8 新增：收藏 / 取消收藏，只改 favorite 标记，与置顶互不影响
+                    if (DataUtils.setNotesFavorite(mContentResolver, ids, !favorite)) {
+                        Toast.makeText(NotesListActivity.this,
+                                favorite ? R.string.toast_unfavorited : R.string.toast_favorited,
+                                Toast.LENGTH_SHORT).show();
+                        startAsyncNotesListQuery();
+                    }
+                    return true;
                 } else if (itemId == R.id.item_tag) {
                     showTagInputDialog(ids);
+                    return true;
+                } else if (itemId == R.id.item_copy) {
+                    // 本次维护新增：复制当前便签为一份“（副本）”，原便签不受影响
+                    long newId = DataUtils.duplicateNote(mContentResolver, noteId,
+                            getString(R.string.copy_title_prefix));
+                    if (newId > 0) {
+                        Toast.makeText(NotesListActivity.this, R.string.toast_note_copied,
+                                Toast.LENGTH_SHORT).show();
+                        startAsyncNotesListQuery();
+                    } else {
+                        Toast.makeText(NotesListActivity.this, R.string.toast_note_copy_failed,
+                                Toast.LENGTH_SHORT).show();
+                    }
+                    return true;
+                } else if (itemId == R.id.item_move) {
+                    // 本次维护新增：把当前便签移动到指定文件夹
+                    showMoveToFolderDialog(ids);
                     return true;
                 } else if (itemId == R.id.item_multi_select) {
                     // 本次维护新增：改用 Activity 级 ActionMode，单列与双列模式下都能正常进入多选

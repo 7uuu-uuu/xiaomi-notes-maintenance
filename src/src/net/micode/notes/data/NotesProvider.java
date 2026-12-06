@@ -118,6 +118,8 @@ public class NotesProvider extends ContentProvider {
         // DELETED_DATE/PINNED/TAG_LABEL 顺序错位，导致列表读取第 15 列时越界闪退
         + ", n." + NoteColumns.PINNED + ", n." + NoteColumns.PASSWORD
         + ", n." + NoteColumns.DELETED_DATE + ", n." + NoteColumns.TAG_LABEL
+        // 本次维护 V8 新增：收藏列追加在最后，与 NoteItemData.PROJECTION 末尾保持一致
+        + ", n." + NoteColumns.FAVORITE
         + " FROM " + TABLE.NOTE + " n LEFT JOIN " + TABLE.DATA + " d ON d."
         + DataColumns.NOTE_ID + "=n." + NoteColumns.ID
         + " AND d." + DataColumns.MIME_TYPE + "='" + Notes.TextNote.CONTENT_ITEM_TYPE + "'"

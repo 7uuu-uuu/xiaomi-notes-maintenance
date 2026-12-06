@@ -204,4 +204,20 @@
     <string name="menu_normal_text">普通文本模式</string>
     <string name="toast_markdown_enabled">已开启 Markdown 实时渲染</string>
     <string name="toast_markdown_disabled">已关闭 Markdown 渲染，恢复显示原始标记</string>
+
+    <!-- 本次维护新增：收藏夹与便签复制 / 移动 -->
+    <string name="menu_favorite">收藏夹</string>
+    <string name="favorite_folder_name">收藏夹</string>
+    <string name="favorite_empty">收藏夹还是空的，在便签上点「收藏」即可加入</string>
+    <string name="item_copy">复制便签</string>
+    <string name="item_move">移动到文件夹</string>
+    <string name="toast_note_copied">已复制便签</string>
+    <string name="toast_note_copy_failed">复制便签失败</string>
+    <string name="copy_title_prefix">（副本）</string>
+    <string name="move_no_target_folder">还没有可移动的目标文件夹</string>
+    <string name="move_note_failed">移动便签失败</string>
+    <string name="menu_favorite_note">收藏</string>
+    <string name="menu_unfavorite">取消收藏</string>
+    <string name="toast_favorited">已收藏，可在收藏夹查看</string>
+    <string name="toast_unfavorited">已取消收藏</string>
 </resources>

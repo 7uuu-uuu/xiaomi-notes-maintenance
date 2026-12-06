@@ -58,6 +58,11 @@
         android:id="@+id/menu_pin"
         android:title="@string/menu_pin" />
 
+    <!-- 本次维护 V8 新增：编辑页内的收藏 / 取消收藏（并修好此前 menu_pin 无点击处理的问题） -->
+    <item
+        android:id="@+id/menu_toggle_favorite"
+        android:title="@string/menu_favorite_note" />
+
     <item
         android:id="@+id/menu_set_password"
         android:title="@string/menu_set_password" />
