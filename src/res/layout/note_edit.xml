@@ -220,7 +220,7 @@
                         android:layout_height="wrap_content"
                         android:gravity="left|top"
                         android:background="@null"
-                        android:autoLink="all"
+                        android:autoLink="none"
                         android:linksClickable="false"
                         android:paddingLeft="20dp"
                         android:paddingRight="20dp"

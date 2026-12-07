@@ -78,8 +78,11 @@
     <string name="alert_message_delete_to_trash">选中的 %d 条便签将被移入回收站</string>
     <string name="info_note_moved_to_trash">便签已移入回收站</string>
     <string name="trash_retention_notice">回收站中的便签将在 %d 天后被永久删除</string>
+    <string name="trash_remaining_days">剩 %d 天</string>
+    <string name="trash_expiring_today">即将清除</string>
     <string name="trash_empty">回收站为空</string>
     <string name="trash_purged_format">已从回收站清理 %d 条过期便签</string>
+    <string name="info_note_deleted_forever">已彻底删除</string>
     <string name="history_dialog_title">历史版本</string>
     <string name="history_empty">暂无历史版本，便签被修改后会自动归档旧内容</string>
     <string name="history_item_format">%1$s  %2$s</string>
@@ -220,4 +223,5 @@
     <string name="menu_unfavorite">取消收藏</string>
     <string name="toast_favorited">已收藏，可在收藏夹查看</string>
     <string name="toast_unfavorited">已取消收藏</string>
+
 </resources>

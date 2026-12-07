@@ -8,6 +8,11 @@
     <item
         android:id="@+id/item_favorite"
         android:title="@string/menu_favorite_note" />
+    <!-- 本次维护新增：回收站内条目的“恢复”，其它视图下隐藏 -->
+    <item
+        android:id="@+id/item_restore"
+        android:title="@string/menu_restore"
+        android:visible="false" />
     <item
         android:id="@+id/item_tag"
         android:title="@string/menu_tag" />
@@ -24,4 +29,5 @@
     <item
         android:id="@+id/item_delete"
         android:title="@string/menu_delete" />
+
 </menu>

@@ -51,6 +51,9 @@ public class Notes {
     // 系统回收站文件夹 ID（开启同步模式下删除便签时先移入此目录）
     public static final int ID_TRASH_FOLER = -3;
 
+    // ↓↓↓ 新增：收藏夹占位目录 ID，只用于在主列表里占一行，不承载便签
+    public static final int ID_FAVORITE_FOLDER = -4;
+
     // Intent 附加参数键名：便签闹钟提醒时间戳（毫秒）
     public static final String INTENT_EXTRA_ALERT_DATE = "net.micode.notes.alert_date";
     // Intent 附加参数键名：便签背景颜色资源索引 ID

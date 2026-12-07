@@ -124,10 +124,14 @@ public class NotesProvider extends ContentProvider {
         + DataColumns.NOTE_ID + "=n." + NoteColumns.ID
         + " AND d." + DataColumns.MIME_TYPE + "='" + Notes.TextNote.CONTENT_ITEM_TYPE + "'"
         + " WHERE n." + NoteColumns.TYPE + "=" + Notes.TYPE_NOTE
-        + " AND n." + NoteColumns.PARENT_ID + "<>" + Notes.ID_TRASH_FOLER
-        + " AND (n." + NoteColumns.SNIPPET + " LIKE ? OR d." + DataColumns.CONTENT + " LIKE ?)"
-        + " GROUP BY n." + NoteColumns.ID
-        + " ORDER BY n." + NoteColumns.PINNED + " DESC, n." + NoteColumns.MODIFIED_DATE + " DESC";
+        + " AND (n." + NoteColumns.SNIPPET + " LIKE ? OR d." + DataColumns.CONTENT + " LIKE ?)";
+
+    /**
+     * 本次维护新增：全文搜索 SQL 的固定尾部。
+     * 目录、收藏夹、回收站的范围条件由调用方通过 selection 传入，需拼在 WHERE 之后、GROUP BY 之前，因此把固定的分组与排序部分单独拆出来。
+     */
+    private static final String NOTES_TEXT_SEARCH_TAIL = " GROUP BY n." + NoteColumns.ID
+            + " ORDER BY n." + NoteColumns.PINNED + " DESC, n." + NoteColumns.MODIFIED_DATE + " DESC";
 
     @Override
     /**
@@ -215,19 +219,31 @@ public class NotesProvider extends ContentProvider {
                     Log.e(TAG, "got exception: " + ex.toString());
                 }
                 break;
-            // 本次维护新增：列表页全文搜索，返回完整 note 列，摘要与正文同时参与匹配
+            // 本次维护新增：列表页全文搜索，返回完整 note 列，摘要与正文同时参与匹配。
+            // 范围条件（目录 / 收藏夹 / 回收站）由调用方通过 selection 传入并拼入 WHERE。
             case URI_SEARCH_TEXT:
-                if (TextUtils.isEmpty(uri.getQueryParameter("pattern"))) {
+                String textPattern = uri.getQueryParameter("pattern");
+                if (TextUtils.isEmpty(textPattern)) {
                     return null;
                 }
-                String textPattern = String.format("%%%s%%", uri.getQueryParameter("pattern"));
+                String like = String.format("%%%s%%", textPattern);
+                String sql = NOTES_TEXT_SEARCH_QUERY
+                        + (TextUtils.isEmpty(selection) ? "" : " AND (" + selection + ")")
+                        + NOTES_TEXT_SEARCH_TAIL;
+                int extra = (selectionArgs == null) ? 0 : selectionArgs.length;
+                String[] args = new String[extra + 2];
+                args[0] = like;
+                args[1] = like;
+                if (extra > 0) {
+                    System.arraycopy(selectionArgs, 0, args, 2, extra);
+                }
                 try {
-                    c = db.rawQuery(NOTES_TEXT_SEARCH_QUERY,
-                            new String[] { textPattern, textPattern });
+                    c = db.rawQuery(sql, args);
                 } catch (IllegalStateException ex) {
                     Log.e(TAG, "got exception: " + ex.toString());
                 }
                 break;
+
             default:
                 throw new IllegalArgumentException("Unknown URI " + uri);
         }

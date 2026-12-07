@@ -82,8 +82,11 @@
     <string name="alert_message_delete_to_trash">The selected %d notes will be moved to trash</string>
     <string name="info_note_moved_to_trash">Note moved to trash</string>
     <string name="trash_retention_notice">Notes in trash are removed permanently after %d days</string>
+    <string name="trash_remaining_days">%d days left</string>
+    <string name="trash_expiring_today">Expiring soon</string>
     <string name="trash_empty">Trash is empty</string>
     <string name="trash_purged_format">%d expired notes were removed from trash</string>
+    <string name="info_note_deleted_forever">Note permanently deleted</string>
     <string name="history_dialog_title">History versions</string>
     <string name="history_empty">No history version yet, the current content will be archived after the note is modified</string>
     <string name="history_item_format">%1$s  %2$s</string>

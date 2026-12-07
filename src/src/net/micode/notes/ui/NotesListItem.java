@@ -35,6 +35,8 @@ import net.micode.notes.R;
 import net.micode.notes.data.Notes;
 import net.micode.notes.tool.DataUtils;
 import net.micode.notes.tool.ResourceParser.NoteItemBgResources;
+import net.micode.notes.tool.TrashPolicy;
+
 
 
 /**
@@ -136,8 +138,14 @@ public class NotesListItem extends LinearLayout {
         }
 
         mItemData = data;
-        // 形态 0（本次维护新增）：回收站系统文件夹，显示“回收站(数量)”与删除图标
-        if (data.getId() == Notes.ID_TRASH_FOLER) {
+        // 新增形态：收藏夹占位目录，标题“收藏夹”+ 星形图标，不显示数量
+        if (data.getId() == Notes.ID_FAVORITE_FOLDER) {
+            mCallName.setVisibility(View.GONE);
+            mAlert.setVisibility(View.VISIBLE);
+            mTitle.setTextAppearance(context, R.style.TextAppearancePrimaryItem);
+            mTitle.setText(context.getString(R.string.favorite_folder_name));
+            mAlert.setImageResource(R.drawable.ic_favorite);
+        } else if (data.getId() == Notes.ID_TRASH_FOLER) {
             mCallName.setVisibility(View.GONE);
             mAlert.setVisibility(View.VISIBLE);
             mTitle.setTextAppearance(context, R.style.TextAppearancePrimaryItem);
@@ -194,7 +202,18 @@ public class NotesListItem extends LinearLayout {
                 }
             }
         }
-        mTime.setText(DateUtils.getRelativeTimeSpanString(data.getModifiedDate()));
+        if (data.getDeletedDate() > 0) {
+            // 本次维护新增：回收站条目改为展示剩余保留天数，让用户知道还能恢复多久。
+            // deleted_date 由触发器维护（移入回收站时写入、恢复时清零），大于0只可能出现在回收站。
+            int remaining = TrashPolicy.remainingDays(data.getDeletedDate(),
+                    System.currentTimeMillis(), TrashPolicy.RETENTION_DAYS);
+            mTime.setText(remaining > 0
+                    ? context.getString(R.string.trash_remaining_days, remaining)
+                    : context.getString(R.string.trash_expiring_today));
+        } else {
+            mTime.setText(DateUtils.getRelativeTimeSpanString(data.getModifiedDate()));
+        }
+
         // 本次维护新增：双列网格下半宽卡片空间有限，隐藏相对时间
         mTime.setVisibility(mCompactMode ? View.GONE : View.VISIBLE);
 

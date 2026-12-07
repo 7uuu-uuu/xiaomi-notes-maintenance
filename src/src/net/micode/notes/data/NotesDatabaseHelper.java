@@ -38,8 +38,8 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
     // SQLite 数据库文件名
     private static final String DB_NAME = "note.db";
 
-    // 当前数据库结构版本号（V7：在 V6 基础上新增便签密码锁字段）
-    private static final int DB_VERSION = 8;
+    // 当前数据库结构版本号（V9：在 V8 收藏字段基础上，新增收藏夹占位目录 -4）
+    private static final int DB_VERSION = 9;
 
     /**
      * 数据库表名常量接口，包含 note（便签/文件夹主表）、data（便签内容从表）
@@ -419,6 +419,12 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
         values.put(NoteColumns.ID, Notes.ID_TRASH_FOLER);
         values.put(NoteColumns.TYPE, Notes.TYPE_SYSTEM);
         db.insert(TABLE.NOTE, null, values);
+
+        // ↓↓↓ 新增：全新初始化的数据库也要带上收藏夹这一行，否则只能靠升级得到
+        values.clear();
+        values.put(NoteColumns.ID, Notes.ID_FAVORITE_FOLDER);
+        values.put(NoteColumns.TYPE, Notes.TYPE_SYSTEM);
+        db.insert(TABLE.NOTE, null, values);
     }
 
     /**
@@ -503,7 +509,7 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
         if (oldVersion == 1) {
             upgradeToV2(db);
             skipV2 = true; // this upgrade including the upgrade from v2 to v3
-            oldVersion = 8;
+            oldVersion = 9;
         }
 
         // 原生 V2 升级至 V3：新增 gtask_id 列与回收站目录，并标记需重建触发器
@@ -541,6 +547,12 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
         // V7 升级至 V8：为 note 表新增收藏标记字段
         if (oldVersion == 7) {
             upgradeToV8(db);
+            oldVersion++;
+        }
+
+        // V8 升级至 V9：插入收藏夹占位目录，使主列表出现与“回收站”并列的入口行
+        if (oldVersion == 8) {
+            upgradeToV9(db);
             oldVersion++;
         }
 
@@ -655,4 +667,13 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
         db.execSQL("ALTER TABLE " + TABLE.NOTE + " ADD COLUMN " + NoteColumns.FAVORITE
                 + " INTEGER NOT NULL DEFAULT 0");
     }
+
+    private void upgradeToV9(SQLiteDatabase db) {
+        ContentValues values = new ContentValues();
+        values.put(NoteColumns.ID, Notes.ID_FAVORITE_FOLDER);
+        values.put(NoteColumns.TYPE, Notes.TYPE_SYSTEM);
+        // CONFLICT_IGNORE：重复执行或该行已存在都不会抛异常
+        db.insertWithOnConflict(TABLE.NOTE, null, values, SQLiteDatabase.CONFLICT_IGNORE);
+    }
+
 }
