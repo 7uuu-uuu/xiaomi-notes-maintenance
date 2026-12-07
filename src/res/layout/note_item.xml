@@ -51,6 +51,16 @@
                 android:layout_gravity="center_vertical"
                 android:orientation="horizontal">
 
+                <!-- 本次维护 V8 新增：收藏标记，仅在便签已收藏时显示（与置顶图标并列） -->
+                <ImageView
+                    android:id="@+id/iv_favorite"
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:layout_marginRight="6dp"
+                    android:layout_gravity="center_vertical"
+                    android:src="@drawable/ic_favorite"
+                    android:visibility="gone" />
+
                 <!-- 本次维护新增：置顶标记，仅在便签置顶时显示 -->
                 <ImageView
                     android:id="@+id/iv_pinned"

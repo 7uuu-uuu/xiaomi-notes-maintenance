@@ -36,7 +36,6 @@ import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.Log;
-import android.view.KeyEvent;
 import android.view.ActionMode;
 import android.view.ContextMenu;
 import android.view.ContextMenu.ContextMenuInfo;
@@ -72,6 +71,7 @@ import net.micode.notes.gtask.remote.GTaskSyncService;
 import net.micode.notes.model.WorkingNote;
 import net.micode.notes.tool.BackupUtils;
 import net.micode.notes.tool.DataUtils;
+import net.micode.notes.tool.FavoritePolicy;
 import net.micode.notes.tool.TrashPolicy;
 import net.micode.notes.tool.ResourceParser;
 import net.micode.notes.ui.NotesListAdapter.AppWidgetAttribute;
@@ -87,7 +87,7 @@ import java.util.HashSet;
 
 /**
  * 小米便签应用主入口与便签/文件夹列表管理界面类，继承自 Activity 并实现点击与长按监听接口。
- * 维护根目录列表（NOTE_LIST）、用户子文件夹（SUB_FOLDER）和通话便签目录（CALL_RECORD_FOLDER）三种视图状态，
+ * 维护根目录列表（NOTE_LIST）、用户子文件夹（SUB_FOLDER）、通话便签目录（CALL_RECORD_FOLDER）、回收站（TRASH_FOLDER）与收藏夹（FAVORITE）五种视图状态。
  * 提供异步加载便签列表、首次启动生成使用指南便签、新建/打开便签、新建/查看/重命名/删除文件夹、
  * 长按进入 ActionMode 批量删除或移动便签、导出文本到 SD 卡、触发/取消 Google Task 同步、全局搜索及跳转设置等功能。
  */
@@ -118,10 +118,13 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
 
     /**
      * 主列表当前所处的目录层级状态枚举：根目录主列表、普通用户子文件夹、系统通话便签文件夹、
-     * 回收站文件夹。回收站为本次维护新增状态，用于区分删除语义（软删除 / 恢复 / 彻底删除）。
+     * 回收站文件夹、收藏夹。回收站与收藏夹为本次维护新增状态，回收站用于区分删除语义（软删除 / 恢复 / 彻底删除），
+     * 收藏夹把分散在各个文件夹中已收藏的便签汇总到同一个列表，便于集中查找、打开和取消收藏，
      */
     private enum ListEditState {
-        NOTE_LIST, SUB_FOLDER, CALL_RECORD_FOLDER, TRASH_FOLDER
+        NOTE_LIST, SUB_FOLDER, CALL_RECORD_FOLDER, TRASH_FOLDER,
+        // 本次维护新增：收藏夹是跨文件夹的虚拟视图，不属于任何真实目录
+        FAVORITE
     };
 
     // 当前界面所处的列表浏览状态
@@ -146,6 +149,9 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
     private int mDispatchY;
 
     private TextView mTitleBar;
+
+    // 本次维护新增：标题栏右上角菜单按钮，回收站/收藏夹等只读视图下隐藏
+    private View mBtnMenu;
 
     // 本次美化新增：标题栏容器（承载返回箭头与标题文本）
     private LinearLayout mTitleBarLayout;
@@ -216,7 +222,13 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
             + Notes.TYPE_SYSTEM + " AND " + NoteColumns.PARENT_ID + "=?)" + " OR ("
             + NoteColumns.ID + "=" + Notes.ID_CALL_RECORD_FOLDER + " AND "
             + NoteColumns.NOTES_COUNT + ">0)" + " OR ("
-            + NoteColumns.ID + "=" + Notes.ID_TRASH_FOLER + ")";
+            + NoteColumns.ID + "=" + Notes.ID_TRASH_FOLER + ")"+ " OR ("
+            + NoteColumns.ID + "=" + Notes.ID_FAVORITE_FOLDER + ")";
+
+    // 本次维护新增：收藏夹视图的 SQL 过滤条件。收藏夹不按 parent_id 过滤，
+    // 而是把全部目录中“已收藏且未被移入回收站”的普通便签汇总到一起，
+    // 具体的判定规则集中在 FavoritePolicy 中，便于单元测试与后续调整。
+    private static final String FAVORITE_SELECTION = FavoritePolicy.buildSelection();
 
     // 跳转 NoteEditActivity 打开已有便签（102）和新建便签（103）的请求码常量
     private final static int REQUEST_CODE_OPEN_NODE = 102;
@@ -429,11 +441,11 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
      * 免去必须按 MENU 键（或从屏幕底部溢出菜单）才能访问排序/筛选等功能的麻烦。
      */
     private void initTitleBarMenu() {
-        View btnMenu = findViewById(R.id.btn_menu);
-        if (btnMenu == null) {
+        mBtnMenu = findViewById(R.id.btn_menu);
+        if (mBtnMenu == null) {
             return;
         }
-        btnMenu.setOnClickListener(new View.OnClickListener() {
+        mBtnMenu.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 showTitleBarMenu(v);
             }
@@ -441,7 +453,8 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
     }
 
     /**
-     * 本次维护新增：按当前列表状态（根目录/子文件夹/通话便签/回收站）弹出对应菜单。
+     * 本次维护新增：按当前列表状态（根目录/子文件夹/通话便签）弹出对应菜单。
+     * 回收站与收藏夹为只读视图，没有可执行项，直接不弹。
      */
     private void showTitleBarMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
@@ -450,10 +463,13 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
             getMenuInflater().inflate(R.menu.note_list, menu);
             menu.findItem(R.id.menu_sync).setTitle(
                     GTaskSyncService.isSyncing() ? R.string.menu_sync_cancel : R.string.menu_sync);
+        } else if (mState == ListEditState.SUB_FOLDER) {
+            getMenuInflater().inflate(R.menu.sub_folder, menu);
         } else if (mState == ListEditState.CALL_RECORD_FOLDER) {
             getMenuInflater().inflate(R.menu.call_record_folder, menu);
-        } else {
-            getMenuInflater().inflate(R.menu.sub_folder, menu);
+        }
+        if (menu.size() == 0) {
+            return;
         }
         popup.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
             public boolean onMenuItemClick(MenuItem item) {
@@ -462,6 +478,7 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         });
         popup.show();
     }
+
 
     /**
      * 本次维护新增：进入搜索态——隐藏标题栏、展示搜索栏并弹出键盘。
@@ -531,6 +548,7 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
             mPinMenu.setVisible(!inTrash);
             mPinMenu.setOnMenuItemClickListener(this);
             menu.findItem(R.id.tag).setOnMenuItemClickListener(this);
+            menu.findItem(R.id.tag).setVisible(!inTrash);
             if (inTrash) {
                 deleteItem.setTitle(R.string.menu_delete_forever);
                 mMoveMenu.setVisible(false);
@@ -617,9 +635,10 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         public void onDestroyActionMode(ActionMode mode) {
             mNotesListAdapter.setChoiceMode(false);
             mNotesListView.setLongClickable(true);
-            // 本次维护修正：回收站与通话便签是只读目录，退出批量模式后不应重新显示“新建便签”按钮
+            // 本次维护修正：回收站与通话便签与收藏夹是只读目录，退出批量模式后不应重新显示“新建便签”按钮
             if (mCurrentFolderId == Notes.ID_TRASH_FOLER
-                    || mCurrentFolderId == Notes.ID_CALL_RECORD_FOLDER) {
+                    || mCurrentFolderId == Notes.ID_CALL_RECORD_FOLDER
+                    ||mState == ListEditState.FAVORITE) {
                 mAddNewNote.setVisibility(View.GONE);
             } else {
                 mAddNewNote.setVisibility(View.VISIBLE);
@@ -742,6 +761,64 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
             }
             return true;
         }
+    }
+
+    /**
+     * 本次维护新增：把指定便签移动到某个文件夹的目标选择对话框（供单条便签行内菜单使用）。
+     * 目标列表由用户文件夹与“全部便签”根目录组成，排除回收站与便签当前所在目录。
+     */
+    private void showMoveToFolderDialog(final HashSet<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return;
+        }
+        String selection = NoteColumns.TYPE + "=? AND " + NoteColumns.PARENT_ID + "<>? AND "
+                + NoteColumns.ID + "<>?";
+        // 位于子文件夹时把根目录（全部便签）也作为可选落点，便于把便签移出文件夹
+        if (mCurrentFolderId != Notes.ID_ROOT_FOLDER) {
+            selection = "(" + selection + ") OR (" + NoteColumns.ID + "="
+                    + Notes.ID_ROOT_FOLDER + ")";
+        }
+        String[] selectionArgs = new String[] {
+                String.valueOf(Notes.TYPE_FOLDER),
+                String.valueOf(Notes.ID_TRASH_FOLER),
+                String.valueOf(mCurrentFolderId)
+        };
+        final Cursor cursor = mContentResolver.query(Notes.CONTENT_NOTE_URI,
+                FoldersListAdapter.PROJECTION, selection, selectionArgs,
+                NoteColumns.MODIFIED_DATE + " DESC");
+        if (cursor == null || cursor.getCount() == 0) {
+            if (cursor != null) {
+                cursor.close();
+            }
+            Toast.makeText(NotesListActivity.this, R.string.move_no_target_folder,
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final FoldersListAdapter adapter = new FoldersListAdapter(this, cursor);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle(R.string.menu_title_select_folder);
+        builder.setAdapter(adapter, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dialog, int which) {
+                long targetFolderId = adapter.getItemId(which);
+                if (!DataUtils.batchMoveToFolder(mContentResolver, ids, targetFolderId)) {
+                    Toast.makeText(NotesListActivity.this, R.string.move_note_failed,
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                Toast.makeText(NotesListActivity.this,
+                        getString(R.string.format_move_notes_to_folder, ids.size(),
+                                adapter.getFolderName(NotesListActivity.this, which)),
+                        Toast.LENGTH_SHORT).show();
+                startAsyncNotesListQuery();
+            }
+        });
+        // 对话框关闭后统一释放游标，避免适配器持有的 Cursor 泄漏
+        builder.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            public void onDismiss(DialogInterface dialog) {
+                cursor.close();
+            }
+        });
+        builder.show();
     }
 
     /**
@@ -1003,39 +1080,63 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
 
     /**
      * 启动异步查询加载当前文件夹列表。
-     * 本次维护新增：三种查询形态——①搜索态走全文搜索 URI（摘要+正文，置顶优先）；
-     * ②普通列表按“文件夹在前、置顶优先、修改/创建时间倒序”排序；③带标签筛选时追加 tag 条件。
-     * 搜索结果为空时给出提示，避免用户面对空列表不知所措。
+     * 本次维护新增：按当前视图与筛选条件查询——搜索态下走全文搜索 URI，按关键词匹配摘要与正文，
+     * 并用 selection 限定到当前视图，排序由 Provider 固定为置顶优先、修改时间倒序；
+     * 非搜索态按当前目录查询，标签筛选作为附加条件叠加在目录条件之后；
+     * 非搜索态排序为文件夹在前、置顶优先、修改/创建时间倒序，其中回收站按删除时间倒序，收藏夹按创建/修改时间倒序。
+     * 结果为空时的提示由 updateEmptyView() 在查询回调中处理，不在本方法内。
      */
+
     private void startAsyncNotesListQuery() {
         // 本次维护新增：标签筛选时在标题上标注当前标签，避免用户忘记处于筛选状态
         updateTitleWithTagFilter();
         // 本次维护新增：把当前关键词交给适配器，用于列表摘要中高亮命中的关键字
         mNotesListAdapter.setHighlightKeyword(
                 (mSearchActive && !TextUtils.isEmpty(mKeyword)) ? mKeyword : null);
-        // 搜索态且已输入关键词：忽略当前目录，按关键词在全部未删除便签中搜索；
+        // 搜索态且已输入关键词
         // 关键词为空时不走搜索（否则会得到空列表），仍按当前目录正常展示
         if (mSearchActive && !TextUtils.isEmpty(mKeyword)) {
             Uri searchUri = Notes.CONTENT_TEXT_SEARCH_URI.buildUpon()
                     .appendQueryParameter("pattern", mKeyword).build();
             mBackgroundQueryHandler.startQuery(FOLDER_NOTE_LIST_QUERY_TOKEN, null,
-                    searchUri, NoteItemData.PROJECTION, null, null, null);
+                    searchUri, NoteItemData.PROJECTION, buildSearchScope(), buildSearchScopeArgs(),
+                    null);
             return;
         }
 
-        String selection = (mCurrentFolderId == Notes.ID_ROOT_FOLDER) ? ROOT_FOLDER_SELECTION
-                : NORMAL_SELECTION;
-        String[] selectionArgs = new String[] { String.valueOf(mCurrentFolderId) };
+
+        String selection;
+        String[] selectionArgs;
+        if (mState == ListEditState.FAVORITE) {
+            // 本次维护新增：收藏夹跨目录聚合，不能用 parent_id 条件限定
+            selection = FAVORITE_SELECTION;
+            selectionArgs = null;
+        } else {
+            selection = (mCurrentFolderId == Notes.ID_ROOT_FOLDER) ? ROOT_FOLDER_SELECTION
+                    : NORMAL_SELECTION;
+            selectionArgs = new String[] { String.valueOf(mCurrentFolderId) };
+        }
 
         // 本次维护新增：按标签筛选时，在原有目录条件后追加 tag 等值条件
         if (!TextUtils.isEmpty(mTagFilter)) {
             selection = "(" + selection + ") AND " + NoteColumns.TAG_LABEL + "=?";
-            selectionArgs = new String[] { String.valueOf(mCurrentFolderId), mTagFilter };
+            if (selectionArgs == null) {
+                // 收藏夹本身没有目录参数，标签条件即为唯一参数
+                selectionArgs = new String[] { mTagFilter };
+            } else {
+                selectionArgs = new String[] { selectionArgs[0], mTagFilter };
+            }
         }
 
-        // 回收站内按进入回收站的时间倒序展示；其余目录按“文件夹前置 + 置顶优先 + 时间倒序”
+        // 回收站内按进入回收站的时间倒序展示；收藏夹按创建/修改时间倒序；
+        // 其余目录按“文件夹前置 + 置顶优先 + 时间倒序”
         String sortOrder;
-        if (mCurrentFolderId == Notes.ID_TRASH_FOLER) {
+        if (mState == ListEditState.FAVORITE) {
+            boolean byCreatedInFavorite = PreferenceManager.getDefaultSharedPreferences(this)
+                    .getBoolean(PREFERENCE_SORT_BY_CREATED, false);
+            sortOrder = (byCreatedInFavorite ? NoteColumns.CREATED_DATE
+                    : NoteColumns.MODIFIED_DATE) + " DESC," + NoteColumns.ID + " DESC";
+        } else if (mCurrentFolderId == Notes.ID_TRASH_FOLER) {
             sortOrder = NoteColumns.DELETED_DATE + " DESC," + NoteColumns.ID + " DESC";
         } else {
             boolean byCreated = PreferenceManager.getDefaultSharedPreferences(this)
@@ -1048,6 +1149,42 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
                 Notes.CONTENT_NOTE_URI, NoteItemData.PROJECTION, selection, selectionArgs,
                 sortOrder);
     }
+
+    /**
+     * 本次维护新增：搜索的范围条件，跟随当前视图。
+     * 根目录搜全部未删除便签（含子文件夹），子文件夹只搜本目录，收藏夹只搜已收藏，回收站只搜回收站。
+     *
+     * @return 传给全文搜索的 selection
+     */
+    private String buildSearchScope() {
+        String base;
+        if (mState == ListEditState.FAVORITE) {
+            base = FAVORITE_SELECTION;
+        } else if (mCurrentFolderId == Notes.ID_ROOT_FOLDER) {
+            base = NoteColumns.PARENT_ID + "<>" + Notes.ID_TRASH_FOLER;
+        } else {
+            base = NORMAL_SELECTION;
+        }
+        if (!TextUtils.isEmpty(mTagFilter)) {
+            base = "(" + base + ") AND " + NoteColumns.TAG_LABEL + "=?";
+        }
+        return base;
+    }
+
+    /**
+     * 本次维护新增：与 {@link #buildSearchScope()} 配套的参数，顺序保持一致。
+     */
+    private String[] buildSearchScopeArgs() {
+        String[] args = (mState == ListEditState.FAVORITE
+                || mCurrentFolderId == Notes.ID_ROOT_FOLDER) ? null
+                : new String[] { String.valueOf(mCurrentFolderId) };
+        if (TextUtils.isEmpty(mTagFilter)) {
+            return args;
+        }
+        return args == null ? new String[] { mTagFilter }
+                : new String[] { args[0], mTagFilter };
+    }
+
 
     /**
      * 本次维护新增：弹出排序方式选择框（按修改时间 / 按创建时间），选择后写入偏好并刷新列表。
@@ -1090,6 +1227,13 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
             mEmptyView.setVisibility(View.VISIBLE);
         } else if (!TextUtils.isEmpty(mTagFilter)) {
             mEmptyView.setText(R.string.tag_filter_no_result);
+            mEmptyView.setVisibility(View.VISIBLE);
+        } else if (mState == ListEditState.FAVORITE) {
+            // 本次维护新增：收藏夹为空时说明如何加入，避免用户以为是加载失败
+            mEmptyView.setText(R.string.favorite_empty);
+            mEmptyView.setVisibility(View.VISIBLE);
+        } else if (mCurrentFolderId == Notes.ID_TRASH_FOLER) {
+            mEmptyView.setText(R.string.trash_empty);
             mEmptyView.setVisibility(View.VISIBLE);
         } else {
             mEmptyView.setVisibility(View.GONE);
@@ -1337,7 +1481,7 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
                         getString(R.string.trash_purged_format, purged), Toast.LENGTH_SHORT).show();
             }
         }
-        startAsyncNotesListQuery();
+
         if (data.getId() == Notes.ID_CALL_RECORD_FOLDER) {
             mState = ListEditState.CALL_RECORD_FOLDER;
             mAddNewNote.setVisibility(View.GONE);
@@ -1364,9 +1508,42 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         // 本次维护新增：切换目录后刷新标题基线，标签筛选后缀随之重建
         mBaseTitle = mTitleBar.getText().toString();
         mTitleBar.setVisibility(View.VISIBLE);
+        startAsyncNotesListQuery();
         // 本次美化新增：进入子目录时标题栏与返回箭头一起显示
         mTitleBarLayout.setVisibility(View.VISIBLE);
         mBtnBack.setVisibility(View.VISIBLE);
+        // 回收站是只读视图，隐藏右上角菜单入口
+        setTitleBarMenuVisible(mState != ListEditState.TRASH_FOLDER);
+        invalidateOptionsMenu();
+
+    }
+
+    /**
+     * 本次维护新增：进入“收藏夹”虚拟视图。
+     * 收藏夹不是数据库中的真实文件夹，而是把全部目录下“已收藏且未进入回收站”的普通便签
+     * 按时间倒序汇总展示，因此不受当前目录限制；行内菜单或编辑页点“收藏”即加入，
+     * 点“取消收藏”即移出。收藏与置顶是两个独立标记，互不影响。
+     */
+    private void openFavoriteView() {
+        mState = ListEditState.FAVORITE;
+        // 收藏夹不对应任何真实目录，统一按根目录处理，保证“新建便签”“移动”等操作有明确落点
+        mCurrentFolderId = Notes.ID_ROOT_FOLDER;
+        mTagFilter = "";
+        if (mSearchActive) {
+            mSearchActive = false;
+            mKeyword = "";
+            mSearchInput.setText("");
+            mSearchBar.setVisibility(View.GONE);
+        }
+        mTitleBarLayout.setVisibility(View.VISIBLE);
+        mBtnBack.setVisibility(View.VISIBLE);
+        // 收藏夹是跨目录的汇总视图，不提供“在当前目录新建便签”的入口
+        mAddNewNote.setVisibility(View.GONE);
+        mTitleBar.setText(R.string.favorite_folder_name);
+        mBaseTitle = mTitleBar.getText().toString();
+        setTitleBarMenuVisible(false);
+        startAsyncNotesListQuery();
+        invalidateOptionsMenu();
     }
 
     /**
@@ -1390,7 +1567,9 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
             mSearchInput.setText("");
             mSearchBar.setVisibility(View.GONE);
         }
+        setTitleBarMenuVisible(true);
         startAsyncNotesListQuery();
+        invalidateOptionsMenu();
     }
 
     /**
@@ -1623,12 +1802,11 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
             getMenuInflater().inflate(R.menu.sub_folder, menu);
         } else if (mState == ListEditState.CALL_RECORD_FOLDER) {
             getMenuInflater().inflate(R.menu.call_record_folder, menu);
-        } else if (mState == ListEditState.TRASH_FOLDER) {
-            getMenuInflater().inflate(R.menu.sub_folder, menu);
         } else {
-            Log.e(TAG, "Wrong state:" + mState);
+            // 回收站与收藏夹为只读视图，不提供选项菜单；走到这里只说明该状态没有菜单项
+            Log.d(TAG, "No options menu for state:" + mState);
         }
-        return true;
+        return menu.size() > 0;
     }
 
     @Override
@@ -1665,6 +1843,9 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         } else if (id == R.id.menu_layout_mode) {
             // 本次维护新增：单列 / 双列视图切换
             toggleViewMode();
+        } else if (id == R.id.menu_favorite) {
+            // 本次维护新增：进入收藏夹虚拟视图
+            openFavoriteView();
         }
         return true;
     }
@@ -1755,7 +1936,9 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
 
                 switch (mState) {
                     case NOTE_LIST:
-                        if (item.getType() == Notes.TYPE_FOLDER
+                        if (item.getId() == Notes.ID_FAVORITE_FOLDER) {
+                            openFavoriteView();
+                        } else if (item.getType() == Notes.TYPE_FOLDER
                                 || item.getType() == Notes.TYPE_SYSTEM) {
                             openFolder(item);
                         } else if (item.getType() == Notes.TYPE_NOTE) {
@@ -1767,6 +1950,7 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
                     case SUB_FOLDER:
                     case CALL_RECORD_FOLDER:
                     case TRASH_FOLDER:
+                    case FAVORITE:
                         if (item.getType() == Notes.TYPE_NOTE) {
                             openNode(item);
                         } else {
@@ -1862,7 +2046,7 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
     }
 
     /**
-     * 本次维护新增：弹出单条便签的行内“更多操作”菜单（置顶 / 标签 / 多选 / 移入回收站）。
+     * 本次维护新增：弹出单条便签的行内“更多操作”菜单（置顶、收藏、标签、复制、移动、多选、删除；回收站内为恢复与彻底删除）。
      * anchor 为行内 ⋮ 按钮或整行视图，位置通过 getPositionForView 反查。
      */
     private void showItemMenu(final View anchor) {
@@ -1880,15 +2064,33 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         }
         final long noteId = data.getId();
         final boolean pinned = data.isPinned();
+        final boolean favorite = data.isFavorite();
         final int itemPosition = position;
         final HashSet<Long> ids = new HashSet<Long>();
         ids.add(noteId);
+        // 本次维护新增：回收站内的条目只用“恢复 / 彻底删除 / 多选”，其余项会写入无意义的状态
+        final boolean inTrash = (mCurrentFolderId == Notes.ID_TRASH_FOLER);
 
         PopupMenu popup = new PopupMenu(this, anchor);
         popup.getMenuInflater().inflate(R.menu.item_more, popup.getMenu());
+        popup.getMenu().findItem(R.id.item_restore).setVisible(inTrash);
+        popup.getMenu().findItem(R.id.item_pin).setVisible(!inTrash);
+        popup.getMenu().findItem(R.id.item_favorite).setVisible(!inTrash);
+        popup.getMenu().findItem(R.id.item_tag).setVisible(!inTrash);
+        popup.getMenu().findItem(R.id.item_copy).setVisible(!inTrash);
+        popup.getMenu().findItem(R.id.item_move).setVisible(!inTrash);
+        // 回收站内“删除”即不可恢复的彻底删除，菜单文案同步改写
+        if (inTrash) {
+            popup.getMenu().findItem(R.id.item_delete).setTitle(R.string.menu_delete_forever);
+        }
         MenuItem pinItem = popup.getMenu().findItem(R.id.item_pin);
         if (pinItem != null) {
             pinItem.setTitle(pinned ? R.string.menu_unpin : R.string.menu_pin);
+        }
+        // 本次维护 V8 新增：收藏菜单项按当前状态显示“收藏”或“取消收藏”
+        MenuItem favoriteItem = popup.getMenu().findItem(R.id.item_favorite);
+        if (favoriteItem != null) {
+            favoriteItem.setTitle(favorite ? R.string.menu_unfavorite : R.string.menu_favorite_note);
         }
         popup.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
             public boolean onMenuItemClick(MenuItem item) {
@@ -1901,8 +2103,34 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
                         startAsyncNotesListQuery();
                     }
                     return true;
+                } else if (itemId == R.id.item_favorite) {
+                    // 本次维护 V8 新增：收藏 / 取消收藏，只改 favorite 标记，与置顶互不影响
+                    if (DataUtils.setNotesFavorite(mContentResolver, ids, !favorite)) {
+                        Toast.makeText(NotesListActivity.this,
+                                favorite ? R.string.toast_unfavorited : R.string.toast_favorited,
+                                Toast.LENGTH_SHORT).show();
+                        startAsyncNotesListQuery();
+                    }
+                    return true;
                 } else if (itemId == R.id.item_tag) {
                     showTagInputDialog(ids);
+                    return true;
+                } else if (itemId == R.id.item_copy) {
+                    // 本次维护新增：复制当前便签为一份“（副本）”，原便签不受影响
+                    long newId = DataUtils.duplicateNote(mContentResolver, noteId,
+                            getString(R.string.copy_title_prefix));
+                    if (newId > 0) {
+                        Toast.makeText(NotesListActivity.this, R.string.toast_note_copied,
+                                Toast.LENGTH_SHORT).show();
+                        startAsyncNotesListQuery();
+                    } else {
+                        Toast.makeText(NotesListActivity.this, R.string.toast_note_copy_failed,
+                                Toast.LENGTH_SHORT).show();
+                    }
+                    return true;
+                } else if (itemId == R.id.item_move) {
+                    // 本次维护新增：把当前便签移动到指定文件夹
+                    showMoveToFolderDialog(ids);
                     return true;
                 } else if (itemId == R.id.item_multi_select) {
                     // 本次维护新增：改用 Activity 级 ActionMode，单列与双列模式下都能正常进入多选
@@ -1910,8 +2138,21 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
                         mModeCallBack.onItemCheckedStateChanged(null, itemPosition, noteId, true);
                     }
                     return true;
+                } else if (itemId == R.id.item_restore) {
+                    // 本次维护新增：回收站内恢复，等价于撤销删除，回到删除前所在目录
+                    if (DataUtils.restoreNotes(mContentResolver, ids)) {
+                        Toast.makeText(NotesListActivity.this, R.string.undo_restored,
+                                Toast.LENGTH_SHORT).show();
+                    }
+                    startAsyncNotesListQuery();
+                    return true;
                 } else if (itemId == R.id.item_delete) {
-                    deleteNotesWithUndo(ids);
+                    // 本次维护新增：回收站内的删除是不可恢复的彻底删除，需二次确认
+                    if (inTrash) {
+                        confirmDeleteForever(ids);
+                    } else {
+                        deleteNotesWithUndo(ids);
+                    }
                     return true;
                 }
                 return false;
@@ -1919,6 +2160,31 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         });
         popup.show();
     }
+
+    /**
+     * 本次维护新增：回收站内单条便签的彻底删除。该操作不可撤销，先弹确认框，
+     * 确认后物理删除并刷新列表。
+     *
+     * @param ids 待彻底删除的便签 ID 集合
+     */
+    private void confirmDeleteForever(final HashSet<Long> ids) {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.alert_title_delete)
+                .setIcon(android.R.drawable.ic_dialog_alert)
+                .setMessage(getString(R.string.alert_message_delete_forever, ids.size()))
+                .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (DataUtils.batchDeleteNotes(mContentResolver, ids)) {
+                            Toast.makeText(NotesListActivity.this,
+                                    R.string.info_note_deleted_forever, Toast.LENGTH_SHORT).show();
+                        }
+                        startAsyncNotesListQuery();
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
 
     /**
      * 本次维护新增：把便签移入回收站并给出可撤销的底部提示条。
@@ -1981,9 +2247,21 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
                 mNotesListView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                 showItemMenu(view);
             } else if (mFocusNoteDataItem.getType() == Notes.TYPE_FOLDER) {
-                mNotesListView.setOnCreateContextMenuListener(mFolderOnCreateContextMenuListener);
+                // 本次修复：上下文菜单绑定到实际被长按的列表
+                // 原实现固定绑定单列列表，双列模式下长按文件夹没有任何反应
+                parent.setOnCreateContextMenuListener(mFolderOnCreateContextMenuListener);
             }
         }
         return false;
+    }
+    /**
+     * 设置标题栏右上角菜单按钮的可见性。回收站、收藏夹等只读视图不提供菜单，需一并隐藏入口。
+     *
+     * @param visible true 显示，false 隐藏
+     */
+    private void setTitleBarMenuVisible(boolean visible) {
+        if (mBtnMenu != null) {
+            mBtnMenu.setVisibility(visible ? View.VISIBLE : View.GONE);
+        }
     }
 }

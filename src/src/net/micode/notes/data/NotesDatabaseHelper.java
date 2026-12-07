@@ -38,8 +38,8 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
     // SQLite 数据库文件名
     private static final String DB_NAME = "note.db";
 
-    // 当前数据库结构版本号（V7：在 V6 基础上新增便签密码锁字段）
-    private static final int DB_VERSION = 7;
+    // 当前数据库结构版本号（V9：在 V8 收藏字段基础上，新增收藏夹占位目录 -4）
+    private static final int DB_VERSION = 9;
 
     /**
      * 数据库表名常量接口，包含 note（便签/文件夹主表）、data（便签内容从表）
@@ -85,7 +85,9 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
             NoteColumns.TAG_LABEL + " TEXT NOT NULL DEFAULT ''," +
             // 构建缺陷修复：WorkingNote/NoteItemData 均会读写密码锁字段，建表 SQL 与升级路径
             // 中却缺失该列，运行时会因查询不存在的列而崩溃，现补齐
-            NoteColumns.PASSWORD + " TEXT NOT NULL DEFAULT ''" +
+            NoteColumns.PASSWORD + " TEXT NOT NULL DEFAULT ''," +
+            // 本次维护新增：收藏标记（1 已收藏 / 0 普通），与置顶分开存储
+            NoteColumns.FAVORITE + " INTEGER NOT NULL DEFAULT 0" +
         ")";
 
     // 创建 data 内容表的 SQL 语句，存储 MIME 类型、所属便签 ID、正文内容及 data1~data5 扩展列
@@ -417,6 +419,12 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
         values.put(NoteColumns.ID, Notes.ID_TRASH_FOLER);
         values.put(NoteColumns.TYPE, Notes.TYPE_SYSTEM);
         db.insert(TABLE.NOTE, null, values);
+
+        // ↓↓↓ 新增：全新初始化的数据库也要带上收藏夹这一行，否则只能靠升级得到
+        values.clear();
+        values.put(NoteColumns.ID, Notes.ID_FAVORITE_FOLDER);
+        values.put(NoteColumns.TYPE, Notes.TYPE_SYSTEM);
+        db.insert(TABLE.NOTE, null, values);
     }
 
     /**
@@ -497,11 +505,11 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
         boolean reCreateTriggers = false;
         boolean skipV2 = false;
 
-        // V1 升级至 V2：直接重建全量最新表结构（已包含 V3~V7 的表结构变更，故标记 skipV2）
+        // V1 升级至 V2：直接重建全量最新表结构（已包含 V3~V8 的表结构变更，故标记 skipV2）
         if (oldVersion == 1) {
             upgradeToV2(db);
             skipV2 = true; // this upgrade including the upgrade from v2 to v3
-            oldVersion = 7;
+            oldVersion = 9;
         }
 
         // 原生 V2 升级至 V3：新增 gtask_id 列与回收站目录，并标记需重建触发器
@@ -533,6 +541,18 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
         // V6 升级至 V7：为 note 表新增密码锁字段
         if (oldVersion == 6) {
             upgradeToV7(db);
+            oldVersion++;
+        }
+
+        // V7 升级至 V8：为 note 表新增收藏标记字段
+        if (oldVersion == 7) {
+            upgradeToV8(db);
+            oldVersion++;
+        }
+
+        // V8 升级至 V9：插入收藏夹占位目录，使主列表出现与“回收站”并列的入口行
+        if (oldVersion == 8) {
+            upgradeToV9(db);
             oldVersion++;
         }
 
@@ -635,4 +655,25 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
         db.execSQL("ALTER TABLE " + TABLE.NOTE + " ADD COLUMN " + NoteColumns.PASSWORD
                 + " TEXT NOT NULL DEFAULT ''");
     }
+
+    /**
+     * 将数据库从 V7 升级到 V8：为 note 表新增收藏标记字段。
+     * 列带默认值 0，历史便签自动视为“未收藏”，无需数据回填；
+     * 原有置顶（PINNED）数据不受影响，两列互相独立。
+     *
+     * @param db SQLiteDatabase 实例
+     */
+    private void upgradeToV8(SQLiteDatabase db) {
+        db.execSQL("ALTER TABLE " + TABLE.NOTE + " ADD COLUMN " + NoteColumns.FAVORITE
+                + " INTEGER NOT NULL DEFAULT 0");
+    }
+
+    private void upgradeToV9(SQLiteDatabase db) {
+        ContentValues values = new ContentValues();
+        values.put(NoteColumns.ID, Notes.ID_FAVORITE_FOLDER);
+        values.put(NoteColumns.TYPE, Notes.TYPE_SYSTEM);
+        // CONFLICT_IGNORE：重复执行或该行已存在都不会抛异常
+        db.insertWithOnConflict(TABLE.NOTE, null, values, SQLiteDatabase.CONFLICT_IGNORE);
+    }
+
 }

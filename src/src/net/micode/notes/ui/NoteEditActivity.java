@@ -1058,6 +1058,17 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         // 本次维护新增（完成Markdown半成品功能）：菜单标题随开关状态切换
         menu.findItem(R.id.menu_markdown).setTitle(mNoteEditor.isMarkdownEnabled()
                 ? R.string.menu_normal_text : R.string.menu_markdown);
+        // 本次维护 V8 新增：置顶与收藏两个菜单项按当前状态显示对应文案。
+        // 通话便签使用另一份菜单（call_note_edit），不含这两项，因此必须判空
+        MenuItem pinItem = menu.findItem(R.id.menu_pin);
+        if (pinItem != null) {
+            pinItem.setTitle(mWorkingNote.getPinned() == 1 ? R.string.menu_unpin : R.string.menu_pin);
+        }
+        MenuItem favoriteItem = menu.findItem(R.id.menu_toggle_favorite);
+        if (favoriteItem != null) {
+            favoriteItem.setTitle(mWorkingNote.getFavorite() == 1 ? R.string.menu_unfavorite
+                    : R.string.menu_favorite_note);
+        }
         return true;
     }
 
@@ -1104,6 +1115,19 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         } else if (id == R.id.menu_set_password) {
             // 本次维护新增（完成密码锁半成品功能）：设置便签密码锁
             showSetPasswordDialog();
+        } else if (id == R.id.menu_pin) {
+            // 本次维护 V8 修复：编辑页的“置顶”菜单项此前没有任何点击处理，属于死按钮，
+            // 现补上状态切换，与列表页行内菜单保持同一套数据（PINNED 字段）
+            int pinned = mWorkingNote.getPinned() == 1 ? 0 : 1;
+            mWorkingNote.setPinned(pinned);
+            showToast(pinned == 1 ? R.string.menu_pin : R.string.menu_unpin);
+            invalidateOptionsMenu();
+        } else if (id == R.id.menu_toggle_favorite) {
+            // 本次维护 V8 新增：编辑页内收藏 / 取消收藏
+            int favorite = mWorkingNote.getFavorite() == 1 ? 0 : 1;
+            mWorkingNote.setFavorite(favorite);
+            showToast(favorite == 1 ? R.string.toast_favorited : R.string.toast_unfavorited);
+            invalidateOptionsMenu();
         } else if (id == R.id.menu_remove_password) {
             // 本次维护新增（完成密码锁半成品功能）：移除便签密码锁
             showRemovePasswordDialog();

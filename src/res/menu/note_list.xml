@@ -54,4 +54,9 @@
     <item
         android:id="@+id/menu_layout_mode"
         android:title="@string/menu_layout_mode"/>
+
+    <!-- 本次维护新增：进入跨文件夹的收藏夹视图 -->
+    <item
+        android:id="@+id/menu_favorite"
+        android:title="@string/menu_favorite"/>
 </menu>

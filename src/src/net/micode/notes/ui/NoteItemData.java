@@ -51,6 +51,9 @@ public class NoteItemData {
         NoteColumns.PASSWORD,
         NoteColumns.DELETED_DATE,
         NoteColumns.TAG_LABEL,
+        // 本次维护 V8 新增：收藏标记。注意必须追加在数组末尾，
+        // 否则 NoteItemData 与 NotesProvider 中 NOTES_TEXT_SEARCH_QUERY 的列序会整体错位
+        NoteColumns.FAVORITE,
     };
 
     private static final int ID_COLUMN                    = 0;
@@ -69,10 +72,13 @@ public class NoteItemData {
     private static final int PASSWORD_COLUMN              = 13;
     private static final int DELETED_DATE_COLUMN          = 14;
     private static final int TAG_COLUMN                   = 15;
+    private static final int FAVORITE_COLUMN              = 16;
 
     private long mId;
     private long mAlertDate;
     private int mBgColorId;
+    // 本次维护新增：收藏标记（与置顶相互独立）
+    private boolean mFavorite;
     private long mCreatedDate;
     private boolean mHasAttachment;
     private long mModifiedDate;
@@ -121,6 +127,7 @@ public class NoteItemData {
         mDeletedDate = cursor.getLong(DELETED_DATE_COLUMN);
         // 本次维护新增：读取置顶标记与标签
         mPinned = cursor.getInt(PINNED_COLUMN) > 0;
+        mFavorite = cursor.getInt(FAVORITE_COLUMN) > 0;
         String tag = cursor.getString(TAG_COLUMN);
         mTag = tag == null ? "" : tag;
         String passwordStr = cursor.getString(PASSWORD_COLUMN);
@@ -291,6 +298,13 @@ public class NoteItemData {
      */
     public boolean isPinned() {
         return mPinned;
+    }
+
+    /**
+     * 本次维护 V8 新增：判断该便签是否已被收藏（与置顶是两个独立标记）。
+     */
+    public boolean isFavorite() {
+        return mFavorite;
     }
 
     /**

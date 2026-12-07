@@ -35,6 +35,8 @@ import net.micode.notes.R;
 import net.micode.notes.data.Notes;
 import net.micode.notes.tool.DataUtils;
 import net.micode.notes.tool.ResourceParser.NoteItemBgResources;
+import net.micode.notes.tool.TrashPolicy;
+
 
 
 /**
@@ -57,6 +59,8 @@ public class NotesListItem extends LinearLayout {
     private CheckBox mCheckBox;
     // 本次维护新增：置顶图钉与标签小条
     private ImageView mPinned;
+    // 本次维护 V8 新增：收藏星星图标
+    private ImageView mFavorite;
     private TextView mTag;
     // 本次维护新增：搜索态下需要高亮的关键词
     private String mHighlightKeyword;
@@ -82,6 +86,7 @@ public class NotesListItem extends LinearLayout {
         mCallName = (TextView) findViewById(R.id.tv_name);
         mCheckBox = (CheckBox) findViewById(android.R.id.checkbox);
         mPinned = (ImageView) findViewById(R.id.iv_pinned);
+        mFavorite = (ImageView) findViewById(R.id.iv_favorite);
         mTag = (TextView) findViewById(R.id.tv_tag);
         // 本次维护新增：行内菜单按钮，点击事件交给列表 Activity 统一处理
         mMenuButton = findViewById(R.id.btn_item_menu);
@@ -133,8 +138,14 @@ public class NotesListItem extends LinearLayout {
         }
 
         mItemData = data;
-        // 形态 0（本次维护新增）：回收站系统文件夹，显示“回收站(数量)”与删除图标
-        if (data.getId() == Notes.ID_TRASH_FOLER) {
+        // 新增形态：收藏夹占位目录，标题“收藏夹”+ 星形图标，不显示数量
+        if (data.getId() == Notes.ID_FAVORITE_FOLDER) {
+            mCallName.setVisibility(View.GONE);
+            mAlert.setVisibility(View.VISIBLE);
+            mTitle.setTextAppearance(context, R.style.TextAppearancePrimaryItem);
+            mTitle.setText(context.getString(R.string.favorite_folder_name));
+            mAlert.setImageResource(R.drawable.ic_favorite);
+        } else if (data.getId() == Notes.ID_TRASH_FOLER) {
             mCallName.setVisibility(View.GONE);
             mAlert.setVisibility(View.VISIBLE);
             mTitle.setTextAppearance(context, R.style.TextAppearancePrimaryItem);
@@ -191,7 +202,18 @@ public class NotesListItem extends LinearLayout {
                 }
             }
         }
-        mTime.setText(DateUtils.getRelativeTimeSpanString(data.getModifiedDate()));
+        if (data.getDeletedDate() > 0) {
+            // 本次维护新增：回收站条目改为展示剩余保留天数，让用户知道还能恢复多久。
+            // deleted_date 由触发器维护（移入回收站时写入、恢复时清零），大于0只可能出现在回收站。
+            int remaining = TrashPolicy.remainingDays(data.getDeletedDate(),
+                    System.currentTimeMillis(), TrashPolicy.RETENTION_DAYS);
+            mTime.setText(remaining > 0
+                    ? context.getString(R.string.trash_remaining_days, remaining)
+                    : context.getString(R.string.trash_expiring_today));
+        } else {
+            mTime.setText(DateUtils.getRelativeTimeSpanString(data.getModifiedDate()));
+        }
+
         // 本次维护新增：双列网格下半宽卡片空间有限，隐藏相对时间
         mTime.setVisibility(mCompactMode ? View.GONE : View.VISIBLE);
 
@@ -200,6 +222,8 @@ public class NotesListItem extends LinearLayout {
             // 本次维护新增：多选模式下隐藏行内菜单按钮，避免与复选框挤在一起
             mMenuButton.setVisibility(choiceMode ? View.GONE : View.VISIBLE);
             mPinned.setVisibility(data.isPinned() ? View.VISIBLE : View.GONE);
+            // 本次维护 V8 新增：标题前的收藏星星
+            mFavorite.setVisibility(data.isFavorite() ? View.VISIBLE : View.GONE);
             String tag = data.getTag();
             if (tag != null && tag.length() > 0) {
                 mTag.setText(tag);
@@ -210,6 +234,7 @@ public class NotesListItem extends LinearLayout {
         } else {
             mMenuButton.setVisibility(View.GONE);
             mPinned.setVisibility(View.GONE);
+            mFavorite.setVisibility(View.GONE);
             mTag.setVisibility(View.GONE);
         }
 

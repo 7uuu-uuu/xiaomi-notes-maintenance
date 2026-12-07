@@ -51,6 +51,9 @@ public class Notes {
     // 系统回收站文件夹 ID（开启同步模式下删除便签时先移入此目录）
     public static final int ID_TRASH_FOLER = -3;
 
+    // ↓↓↓ 新增：收藏夹占位目录 ID，只用于在主列表里占一行，不承载便签
+    public static final int ID_FAVORITE_FOLDER = -4;
+
     // Intent 附加参数键名：便签闹钟提醒时间戳（毫秒）
     public static final String INTENT_EXTRA_ALERT_DATE = "net.micode.notes.alert_date";
     // Intent 附加参数键名：便签背景颜色资源索引 ID
@@ -261,6 +264,14 @@ public class Notes {
         // 构建缺陷修复：密码锁为 note 表的列，原合并误将常量放入 HistoryColumns，导致
         // WorkingNote/NoteItemData 引用 NoteColumns.PASSWORD 时无法编译；现移回 NoteColumns
         public static final String PASSWORD = "password";
+
+        /**
+         * Whether the note is starred into the favorite list
+         * <P> Type : INTEGER (0/1) </P>
+         */
+        // 本次维护新增：收藏标记，1 表示已收藏（会出现在“收藏夹”视图中），0 表示普通便签。
+        // 与 PINNED 分开存储，避免“取消置顶”连带把收藏一并清掉
+        public static final String FAVORITE = "favorite";
     }
 
     /**
