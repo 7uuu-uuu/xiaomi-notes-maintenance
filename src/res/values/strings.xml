@@ -89,7 +89,7 @@
     <string name="info_note_deleted_forever">Note permanently deleted</string>
     <string name="history_dialog_title">History versions</string>
     <string name="history_empty">No history version yet, the current content will be archived after the note is modified</string>
-    <string name="history_item_format">%1$s  %2$s</string>
+    <string name="history_item_format">%1$s · V%2$d · %3$s</string>
     <string name="history_restore_confirm">Replace the current content with this version?</string>
     <string name="history_restored">History version restored</string>
     <string name="info_note_enter_desktop">Note added to home</string>
@@ -106,7 +106,7 @@
     <string name="error_note_empty_for_send_to_desktop">Sorry, can not send and empty note to home</string>
     <string name="success_sdcard_export">Export successful</string>
     <string name="failed_sdcard_export">Export fail</string>
-    <string name="format_exported_file_location">Export text file (%1$s) to SD (%2$s) directory</string>
+    <string name="format_exported_file_location">Export text file (%1$s) to the %2$s directory</string>
     <!-- Sync -->
     <string name="ticker_syncing">Syncing notes...</string>
     <string name="ticker_success">Sync is successful</string>
@@ -250,4 +250,92 @@
     <string name="menu_unfavorite">Remove from favorites</string>
     <string name="toast_favorited">Added to favorites</string>
     <string name="toast_unfavorited">Removed from favorites</string>
+
+    <!-- 本次维护新增：JSON 全量备份与恢复 -->
+    <string name="menu_backup_json">Back up as JSON</string>
+    <string name="menu_restore_json">Restore from backup</string>
+    <string name="backup_json_dialog_title">Back up notes</string>
+    <string name="backup_json_success">Exported %1$d notes and %2$d folders</string>
+    <string name="backup_choice_plain">Plain JSON (human readable)</string>
+    <string name="backup_choice_encrypted">Encrypt with a password (AES-GCM)</string>
+    <string name="backup_password_title">Set backup password</string>
+    <string name="backup_password_hint">At least %1$d characters</string>
+    <string name="backup_password_confirm_hint">Repeat the password</string>
+    <string name="backup_password_too_short">Password must be at least %1$d characters</string>
+    <string name="backup_password_mismatch">The two passwords do not match</string>
+    <string name="backup_json_success_encrypted">Encrypted backup saved: %1$d notes and %2$d folders. Keep the password safe — it cannot be recovered.</string>
+    <string name="restore_password_title">Encrypted backup</string>
+    <string name="restore_password_message">Enter the password you set when creating this backup.</string>
+    <string name="restore_password_hint">Backup password</string>
+    <string name="restore_password_failed">Cannot decrypt the backup: %1$s</string>
+    <string name="restore_password_retry">Try another password</string>
+    <string name="backup_json_failed">Backup failed: %1$s</string>
+    <string name="backup_json_write_failed">Cannot write to the selected file</string>
+    <string name="restore_json_dialog_title">Restore notes</string>
+    <string name="restore_json_read_failed">Cannot read the backup: %1$s</string>
+    <string name="restore_json_confirm">This backup contains %1$d notes and %2$d folders. Choose how to restore:</string>
+    <string name="restore_mode_merge">Merge into existing notes</string>
+    <string name="restore_mode_overwrite">Replace all notes</string>
+    <string name="restore_overwrite_warning">Replacing deletes every existing note and folder first. This cannot be undone. Continue?</string>
+    <string name="restore_json_success">Restored %1$d notes and created %2$d folders</string>
+    <string name="restore_json_success_with_removed">Removed %1$d old notes, restored %2$d notes and created %3$d folders</string>
+    <string name="restore_json_failed">Restore failed: %1$s</string>
+    <string name="restore_json_nothing">The backup contains no notes</string>
+
+    <!-- 本次维护新增：图片附件管理与预览 -->
+    <string name="menu_image_manager">Image storage</string>
+    <string name="image_manager_title">Image attachments</string>
+    <string name="image_manager_summary">%1$d images, %2$s in total</string>
+    <string name="image_manager_orphan">%1$d of them are no longer referenced by any note; %2$s can be freed</string>
+    <string name="image_manager_clean">Clean unused images</string>
+    <string name="image_manager_clean_confirm">Deletes %1$d unreferenced images (about %2$s). Images still referenced by notes in Trash are kept. Continue?</string>
+    <string name="image_manager_clean_done">Removed %1$d images, freed about %2$s</string>
+    <string name="image_manager_empty">No image has been inserted yet</string>
+    <string name="image_preview_failed">The image file is missing</string>
+
+    <!-- 本次维护增强：历史版本列表与预览 -->
+    <string name="history_dialog_title_with_count">History versions (%1$d)</string>
+    <string name="history_preview_title">Preview this version</string>
+    <string name="history_diff_format">Compared with current: +%1$d lines, -%2$d lines</string>
+    <string name="history_diff_more">…and %1$d more lines</string>
+    <string name="history_diff_same">Identical to the current content</string>
+    <string name="history_restore_button">Restore this version</string>
+    <string name="history_empty_content">(this version is empty)</string>
+    <string name="history_delete_version">Delete this version</string>
+    <string name="history_delete_version_confirm">This version will be removed from history. Continue?</string>
+    <string name="history_version_deleted">Version deleted</string>
+    <string name="history_delete_failed">Failed to delete this version</string>
+    <string name="history_clear_all">Clear all</string>
+    <string name="history_clear_confirm">All history versions of this note will be deleted. The current content is not affected. Continue?</string>
+    <string name="history_cleared">Removed %1$d history versions</string>
+
+    <!-- 本次维护新增：Markdown 导出与统计面板 -->
+    <string name="menu_export_markdown">Export as Markdown</string>
+    <string name="markdown_meta_line">%1$d notes · exported at %2$s</string>
+    <string name="markdown_folder_prefix">Folder: </string>
+    <string name="markdown_root_section">Uncategorized</string>
+    <string name="markdown_pinned_label">Pinned</string>
+    <string name="markdown_export_success">Exported %1$d notes to %2$s/%3$s</string>
+    <string name="markdown_export_empty">No note to export</string>
+    <string name="markdown_export_failed">Markdown export failed: %1$s</string>
+    <string name="menu_notes_stats">Statistics</string>
+    <string name="stats_title">Notes statistics</string>
+    <string name="stats_summary_format">%1$d notes · %2$d folders · %3$d in trash</string>
+    <string name="stats_pinned_format">Pinned: %1$d</string>
+    <string name="stats_favorites_format">Favorites: %1$d</string>
+    <!-- 本次维护新增：应用内中英文切换 -->
+    <string name="menu_language">Language</string>
+    <string name="menu_language_format">Language: %1$s</string>
+    <string name="language_english">English</string>
+    <string name="language_chinese">中文</string>
+    <string name="stats_locked_format">Locked: %1$d</string>
+    <string name="stats_images_format">Notes with images: %1$d</string>
+    <string name="stats_history_format">Archived versions: %1$d</string>
+    <string name="stats_chars_format">Total characters: %1$d</string>
+    <string name="stats_image_size_format">Image storage: %1$s</string>
+    <string name="stats_tags_title">Top tags</string>
+    <string name="stats_tags_empty">No tag used yet</string>
+    <string name="stats_week_title">Modified in the last 7 days</string>
+    <string name="stats_week_total_format">%1$d notes in total</string>
+    <string name="stats_empty">No note yet</string>
 </resources>
