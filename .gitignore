@@ -7,3 +7,12 @@ local.properties
 
 # IDE 本地配置
 .idea/
+
+# Android Studio 模块文件（本机生成，不入库）
+*.iml
+
+# 本地克隆的外部参考工程，不属于本仓库
+/xiaomi/
+
+# 维护过程记录（仅本地留存）
+/doc/维护新增功能清单.md
