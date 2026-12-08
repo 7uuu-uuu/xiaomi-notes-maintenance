@@ -17,6 +17,7 @@
 package net.micode.notes.ui;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.appwidget.AppWidgetManager;
@@ -33,6 +34,7 @@ import android.os.AsyncTask;
 import android.os.Bundle;
 import android.preference.PreferenceManager;
 import android.text.Editable;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.Log;
@@ -61,6 +63,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.PopupMenu;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -69,6 +72,14 @@ import net.micode.notes.data.Notes;
 import net.micode.notes.data.Notes.NoteColumns;
 import net.micode.notes.gtask.remote.GTaskSyncService;
 import net.micode.notes.model.WorkingNote;
+import net.micode.notes.tool.BackupCipher;
+import net.micode.notes.tool.BackupCodec;
+import net.micode.notes.tool.BackupRepository;
+import net.micode.notes.tool.ImageMarkerPolicy;
+import net.micode.notes.tool.MarkdownExporter;
+import net.micode.notes.tool.ImageStore;
+import net.micode.notes.tool.NotesStatsCollector;
+import net.micode.notes.tool.NotesStatsPolicy;
 import net.micode.notes.tool.BackupUtils;
 import net.micode.notes.tool.DataUtils;
 import net.micode.notes.tool.FavoritePolicy;
@@ -79,11 +90,17 @@ import net.micode.notes.widget.NoteWidgetProvider_2x;
 import net.micode.notes.widget.NoteWidgetProvider_4x;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashSet;
+import java.util.Locale;
+import net.micode.notes.tool.AppLanguage;
 
 /**
  * 小米便签应用主入口与便签/文件夹列表管理界面类，继承自 Activity 并实现点击与长按监听接口。
@@ -234,6 +251,26 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
     private final static int REQUEST_CODE_OPEN_NODE = 102;
     private final static int REQUEST_CODE_NEW_NODE  = 103;
 
+    // 本次维护新增：JSON 备份 / 恢复的系统文件选择请求码
+    private final static int REQUEST_CODE_BACKUP_JSON = 104;
+
+    private final static int REQUEST_CODE_RESTORE_JSON = 105;
+
+    // 本次维护新增：备份文件读取上限（8 MB），避免误选超大文件把内存打满
+    private static final int MAX_BACKUP_FILE_BYTES = 8 * 1024 * 1024;
+
+    // 本次维护新增：本次备份要使用的密码；null 表示写明文备份
+    private String mPendingBackupPassword;
+
+    @Override
+    /**
+     * 本次维护新增：应用内语言切换——在界面创建之前套用用户选择的界面语言
+     * （未选择时跟随系统），各 Activity 都加一遍才能让整个应用文案保持一致。
+     */
+    protected void attachBaseContext(Context newBase) {
+        super.attachBaseContext(AppLanguage.wrap(newBase));
+    }
+
     @Override
     /**
      * 主界面创建回调：加载 note_list 布局，初始化视图与适配器资源，并在首次安装启动时写入内置介绍便签。
@@ -254,6 +291,19 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
      * 从编辑界面返回结果回调：若便签已新建或修改（RESULT_OK），先置空旧游标以便 onStart 重新查询刷新列表。
      */
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        // 本次维护新增：系统文件选择器返回后，分别处理“写备份文件”与“读备份文件”
+        if (requestCode == REQUEST_CODE_BACKUP_JSON) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                writeJsonBackup(data.getData());
+            }
+            return;
+        }
+        if (requestCode == REQUEST_CODE_RESTORE_JSON) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                readJsonBackup(data.getData());
+            }
+            return;
+        }
         if (resultCode == RESULT_OK
                 && (requestCode == REQUEST_CODE_OPEN_NODE || requestCode == REQUEST_CODE_NEW_NODE)) {
             mNotesListAdapter.changeCursor(null);
@@ -1798,6 +1848,8 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
             // set sync or sync_cancel
             menu.findItem(R.id.menu_sync).setTitle(
                     GTaskSyncService.isSyncing() ? R.string.menu_sync_cancel : R.string.menu_sync);
+            // 本次维护新增：语言项标题保持静态（溢出菜单首次展开用的是 inflate 时的标题，
+            // 在这里 setTitle 不会立即反映到已弹出的列表上），切换结果由 Toast 提示
         } else if (mState == ListEditState.SUB_FOLDER) {
             getMenuInflater().inflate(R.menu.sub_folder, menu);
         } else if (mState == ListEditState.CALL_RECORD_FOLDER) {
@@ -1807,6 +1859,20 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
             Log.d(TAG, "No options menu for state:" + mState);
         }
         return menu.size() > 0;
+    }
+
+    /**
+     * 本次维护新增：在中文与英文之间切换界面语言，记住选择后立即重建界面。
+     * 各 Activity 的 attachBaseContext 读同一个偏好，所以整个应用会一起变。
+     */
+    private void toggleAppLanguage() {
+        String next = AppLanguage.toggle(AppLanguage.current(this));
+        AppLanguage.save(this, next);
+        // 先按切换前的界面语言提示“已切换到 X”，随后重建界面让新语言生效
+        String label = getString(AppLanguage.ENGLISH.equals(next)
+                ? R.string.language_english : R.string.language_chinese);
+        Toast.makeText(this, getString(R.string.menu_language_format, label), Toast.LENGTH_SHORT).show();
+        recreate();
     }
 
     @Override
@@ -1819,6 +1885,24 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
             showCreateOrModifyFolderDialog(true);
         } else if (id == R.id.menu_export_text) {
             exportNoteToText();
+        } else if (id == R.id.menu_export_markdown) {
+            // 本次维护新增：导出为 Markdown
+            exportNotesToMarkdown();
+        } else if (id == R.id.menu_backup_json) {
+            // 本次维护新增：导出结构化 JSON 备份
+            backupNotesToJson();
+        } else if (id == R.id.menu_restore_json) {
+            // 本次维护新增：从 JSON 备份恢复
+            restoreNotesFromJson();
+        } else if (id == R.id.menu_image_manager) {
+            // 本次维护新增：图片附件占用统计与孤儿清理
+            showImageManagerDialog();
+        } else if (id == R.id.menu_notes_stats) {
+            // 本次维护新增：便签统计面板
+            showNotesStatsDialog();
+        } else if (id == R.id.menu_language) {
+            // 本次维护新增：应用内中英文切换（只影响本应用界面语言）
+            toggleAppLanguage();
         } else if (id == R.id.menu_sync) {
             if (isSyncMode()) {
                 if (TextUtils.equals(item.getTitle(), getString(R.string.menu_sync))) {
@@ -1857,6 +1941,655 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
     public boolean onSearchRequested() {
         startSearch(null, false, null /* appData */, false);
         return true;
+    }
+
+    /* ==================== 本次维护新增：Markdown 导出与统计面板 ==================== */
+
+    /**
+     * 在后台把全部非回收站便签导出为 Markdown 文件。
+     *
+     * <p>导出涉及全表扫描与文件写入，必须在子线程执行；完成后再回主线程提示结果。</p>
+     */
+    private void exportNotesToMarkdown() {
+        new AsyncTask<Void, Void, MarkdownExporter.Result>() {
+            @Override
+            protected MarkdownExporter.Result doInBackground(Void... params) {
+                return MarkdownExporter.export(getApplicationContext());
+            }
+
+            @Override
+            protected void onPostExecute(MarkdownExporter.Result result) {
+                if (isFinishing()) {
+                    return;
+                }
+                if (result.success) {
+                    Toast.makeText(NotesListActivity.this,
+                            getString(R.string.markdown_export_success, result.noteCount,
+                                    result.directory, result.fileName),
+                            Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(NotesListActivity.this, result.error, Toast.LENGTH_LONG).show();
+                }
+            }
+        }.execute();
+    }
+
+    /**
+     * 在后台采集统计数据（note / data / history 三张表 + 图片目录），再弹出统计面板。
+     */
+    private void showNotesStatsDialog() {
+        new AsyncTask<Void, Void, NotesStatsPolicy.Report>() {
+            @Override
+            protected NotesStatsPolicy.Report doInBackground(Void... params) {
+                ImageStore.Stats imageStats = ImageStore.scan(getApplicationContext(),
+                        getContentResolver());
+                return NotesStatsCollector.collect(getApplicationContext(), imageStats);
+            }
+
+            @Override
+            protected void onPostExecute(NotesStatsPolicy.Report report) {
+                showNotesStatsDialog(report);
+            }
+        }.execute();
+    }
+
+    /**
+     * 把统计结果排成等宽文本：数字一行行列出，标签排行与近 7 天直方图各占一节。
+     *
+     * @param report 采集结果
+     */
+    private void showNotesStatsDialog(NotesStatsPolicy.Report report) {
+        if (isFinishing()) {
+            return;
+        }
+        NotesStatsPolicy.Counts counts = report.counts;
+        if (counts.notes == 0 && counts.trashed == 0) {
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.stats_title)
+                    .setMessage(R.string.stats_empty)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show();
+            return;
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.append(getString(R.string.stats_summary_format, counts.notes, counts.folders,
+                counts.trashed)).append("\n\n");
+        sb.append(getString(R.string.stats_pinned_format, counts.pinned)).append("   ")
+                .append(getString(R.string.stats_favorites_format, counts.favorite)).append("\n");
+        sb.append(getString(R.string.stats_locked_format, counts.locked)).append("\n");
+        sb.append(getString(R.string.stats_images_format, counts.withImages)).append("\n");
+        sb.append(getString(R.string.stats_history_format, counts.historyVersions)).append("\n");
+        sb.append(getString(R.string.stats_chars_format, counts.chars)).append("\n");
+        sb.append(getString(R.string.stats_image_size_format,
+                ImageMarkerPolicy.formatSize(counts.imageBytes))).append("\n");
+
+        sb.append("\n").append(getString(R.string.stats_tags_title)).append("\n");
+        if (report.topTags.isEmpty()) {
+            sb.append("  ").append(getString(R.string.stats_tags_empty)).append("\n");
+        } else {
+            for (NotesStatsPolicy.TagCount tag : report.topTags) {
+                sb.append("  ").append(tag.tag).append("  ").append(tag.count).append("\n");
+            }
+        }
+
+        sb.append("\n").append(getString(R.string.stats_week_title)).append("  ")
+                .append(getString(R.string.stats_week_total_format, report.weekTotal))
+                .append("\n");
+        SimpleDateFormat dayFormat = new SimpleDateFormat("MM-dd", Locale.US);
+        for (int i = 0; i < report.weekCounts.length; i++) {
+            int value = report.weekCounts[i];
+            sb.append("  ").append(dayFormat.format(new Date(report.dayStarts[i]))).append(" ")
+                    .append(NotesStatsPolicy.bar(value, report.weekMax)).append(" ")
+                    .append(value).append("\n");
+        }
+
+        TextView content = new TextView(this);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        content.setPadding(pad, pad / 2, pad, pad / 2);
+        content.setTextSize(13);
+        content.setTypeface(android.graphics.Typeface.MONOSPACE);
+        content.setTextIsSelectable(true);
+        content.setText(sb.toString());
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.stats_title)
+                .setView(scroll)
+                .setPositiveButton(android.R.string.ok, null)
+                .show();
+    }
+
+    /* ==================== 本次维护新增：图片附件管理 ==================== */
+
+    /**
+     * 在后台统计图片占用与孤儿数量，然后弹出管理对话框。
+     *
+     * <p>统计必须放到子线程：目录里可能有上百张图片，主线程遍历文件会卡顿。</p>
+     */
+    private void showImageManagerDialog() {
+        new AsyncTask<Void, Void, ImageStore.Stats>() {
+            @Override
+            protected ImageStore.Stats doInBackground(Void... params) {
+                return ImageStore.scan(getApplicationContext(), getContentResolver());
+            }
+
+            @Override
+            protected void onPostExecute(ImageStore.Stats stats) {
+                buildImageManagerDialog(stats);
+            }
+        }.execute();
+    }
+
+    /**
+     * 展示图片占用情况；只有确实存在孤儿图片时才给出“清理”按钮。
+     *
+     * @param stats 扫描结果
+     */
+    private void buildImageManagerDialog(final ImageStore.Stats stats) {
+        if (isFinishing()) {
+            return;
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle(R.string.image_manager_title);
+        if (stats.totalCount == 0) {
+            builder.setMessage(R.string.image_manager_empty);
+            builder.setPositiveButton(android.R.string.ok, null);
+            builder.show();
+            return;
+        }
+        StringBuilder message = new StringBuilder();
+        message.append(getString(R.string.image_manager_summary, stats.totalCount,
+                ImageMarkerPolicy.formatSize(stats.totalBytes)));
+        if (stats.hasOrphan()) {
+            message.append("\n\n").append(getString(R.string.image_manager_orphan,
+                    stats.orphanCount, ImageMarkerPolicy.formatSize(stats.orphanBytes)));
+            builder.setPositiveButton(R.string.image_manager_clean,
+                    new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface dialog, int which) {
+                            confirmCleanOrphanImages(stats);
+                        }
+                    });
+        }
+        builder.setMessage(message.toString());
+        builder.setNegativeButton(android.R.string.cancel, null);
+        builder.show();
+    }
+
+    /**
+     * 删除文件不可撤销，先做二次确认并说明“回收站里的图片会被保留”。
+     */
+    private void confirmCleanOrphanImages(final ImageStore.Stats stats) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle(R.string.image_manager_clean);
+        builder.setMessage(getString(R.string.image_manager_clean_confirm, stats.orphanCount,
+                ImageMarkerPolicy.formatSize(stats.orphanBytes)));
+        builder.setPositiveButton(R.string.image_manager_clean,
+                new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        cleanOrphanImages(stats);
+                    }
+                });
+        builder.setNegativeButton(android.R.string.cancel, null);
+        builder.show();
+    }
+
+    /**
+     * 后台删除未被引用的图片文件，完成后提示实际清理数量与回收空间。
+     *
+     * @param stats 清理前的扫描结果，用于估算回收空间
+     */
+    private void cleanOrphanImages(final ImageStore.Stats stats) {
+        new AsyncTask<Void, Void, Integer>() {
+            @Override
+            protected Integer doInBackground(Void... params) {
+                return Integer.valueOf(ImageStore.deleteOrphans(getApplicationContext(),
+                        getContentResolver()));
+            }
+
+            @Override
+            protected void onPostExecute(Integer deleted) {
+                if (isFinishing()) {
+                    return;
+                }
+                Toast.makeText(NotesListActivity.this,
+                        getString(R.string.image_manager_clean_done, deleted.intValue(),
+                                ImageMarkerPolicy.formatSize(stats.orphanBytes)),
+                        Toast.LENGTH_LONG).show();
+            }
+        }.execute();
+    }
+
+    /* ==================== 本次维护新增：JSON 全量备份与恢复 ==================== */
+
+    /**
+     * 后台任务的结果载体：只带“是否成功 + 一句话提示”，避免把异常对象穿过线程边界。
+     */
+    private static class JsonTaskResult {
+        boolean success;
+        String message;
+    }
+
+    /**
+     * 让用户选择保存位置后写出 JSON 备份（ACTION_CREATE_DOCUMENT，Android 4.4+ 无需存储权限）。
+     */
+    private void backupNotesToJson() {
+        // 先问“要不要加密”：加密备份的文件头是自描述信封，恢复时会自动识别并要密码
+        final String[] choices = new String[]{
+                getString(R.string.backup_choice_plain),
+                getString(R.string.backup_choice_encrypted)
+        };
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.menu_backup_json)
+                .setItems(choices, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which == 0) {
+                            startBackupDocumentPicker(null);
+                        } else {
+                            showBackupPasswordDialog();
+                        }
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    /**
+     * 让用户设置加密备份的口令：两次输入一致、且不短于最低长度才放行。
+     *
+     * <p>密码只留在内存里传给写文件的后台任务，不写入任何持久化存储，
+     * 因此一旦忘记密码，备份文件就无法恢复，界面里也明确提示了这一点。</p>
+     */
+    private void showBackupPasswordDialog() {
+        final int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(pad, pad / 2, pad, 0);
+
+        final EditText passwordInput = new EditText(this);
+        passwordInput.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        passwordInput.setHint(getString(R.string.backup_password_hint,
+                BackupCipher.MIN_PASSWORD_LENGTH));
+        container.addView(passwordInput);
+
+        final EditText confirmInput = new EditText(this);
+        confirmInput.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        confirmInput.setHint(R.string.backup_password_confirm_hint);
+        container.addView(confirmInput);
+
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.backup_password_title)
+                .setView(container)
+                .setPositiveButton(android.R.string.ok, null)
+                .setNegativeButton(android.R.string.cancel, null)
+                .create();
+        dialog.show();
+        // 自己接管“确定”：密码不合规时不关闭对话框，把原因直接标在对应输入框上
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        String password = passwordInput.getText().toString();
+                        String confirm = confirmInput.getText().toString();
+                        if (password.length() < BackupCipher.MIN_PASSWORD_LENGTH) {
+                            passwordInput.setError(getString(R.string.backup_password_too_short,
+                                    BackupCipher.MIN_PASSWORD_LENGTH));
+                            return;
+                        }
+                        if (!password.equals(confirm)) {
+                            confirmInput.setError(getString(R.string.backup_password_mismatch));
+                            return;
+                        }
+                        dialog.dismiss();
+                        startBackupDocumentPicker(password);
+                    }
+                });
+    }
+
+    /**
+     * 拉起系统“保存到”选择器。
+     *
+     * @param password 非空表示写加密备份，null 表示写明文备份
+     */
+    private void startBackupDocumentPicker(String password) {
+        mPendingBackupPassword = password;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.putExtra(Intent.EXTRA_TITLE, "notes_backup_"
+                + new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date()) + ".json");
+        try {
+            startActivityForResult(intent, REQUEST_CODE_BACKUP_JSON);
+        } catch (ActivityNotFoundException e) {
+            Log.e(TAG, "no document provider for backup", e);
+            mPendingBackupPassword = null;
+            Toast.makeText(this, R.string.backup_json_write_failed, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /**
+     * 让用户挑选一个备份文件（ACTION_OPEN_DOCUMENT），后续在后台解析。
+     */
+    private void restoreNotesFromJson() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        // 用 */* 而不是 application/json：部分文件管理器给 .json 标的 MIME 是 text/plain，
+        // 限定类型会让用户的备份文件在选择器里变灰不可选
+        intent.setType("*/*");
+        try {
+            startActivityForResult(intent, REQUEST_CODE_RESTORE_JSON);
+        } catch (ActivityNotFoundException e) {
+            Log.e(TAG, "no document provider for restore", e);
+            Toast.makeText(this, getString(R.string.restore_json_read_failed,
+                    getString(R.string.error_note_not_exist)), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /**
+     * 后台抓取全部便签并编码为 JSON，写入用户在系统选择器中指定的文件。
+     *
+     * @param uri 目标文件的 Content Uri
+     */
+    private void writeJsonBackup(final Uri uri) {
+        new AsyncTask<Void, Void, JsonTaskResult>() {
+            @Override
+            protected JsonTaskResult doInBackground(Void... params) {
+                JsonTaskResult result = new JsonTaskResult();
+                OutputStream os = null;
+                try {
+                    BackupCodec.Document document =
+                            BackupRepository.capture(getContentResolver(), true);
+                    String json = BackupCodec.encode(document);
+                    String password = mPendingBackupPassword;
+                    byte[] payload;
+                    if (password != null && password.length() > 0) {
+                        // 加密后的文件仍是 JSON 文本，只是外面多了一层自描述信封
+                        payload = BackupCipher.encrypt(json, password).getBytes("UTF-8");
+                    } else {
+                        payload = json.getBytes("UTF-8");
+                    }
+                    os = getContentResolver().openOutputStream(uri);
+                    if (os == null) {
+                        result.message = getString(R.string.backup_json_write_failed);
+                        return result;
+                    }
+                    os.write(payload);
+                    os.flush();
+                    result.success = true;
+                    if (password != null && password.length() > 0) {
+                        result.message = getString(R.string.backup_json_success_encrypted,
+                                document.noteCount(), document.folderCount());
+                    } else {
+                        result.message = getString(R.string.backup_json_success,
+                                document.noteCount(), document.folderCount());
+                    }
+                } catch (Exception e) {
+                    Log.e(TAG, "backup to json failed", e);
+                    result.message = getString(R.string.backup_json_failed,
+                            String.valueOf(e.getMessage()));
+                } finally {
+                    if (os != null) {
+                        try {
+                            os.close();
+                        } catch (IOException e) {
+                            Log.e(TAG, "close backup stream failed", e);
+                        }
+                    }
+                }
+                return result;
+            }
+
+            @Override
+            protected void onPostExecute(JsonTaskResult result) {
+                // 密码用完即弃，避免下一次明文备份被“顺手加密”
+                mPendingBackupPassword = null;
+                showJsonResultDialog(result);
+            }
+        }.execute();
+    }
+
+    /**
+     * 后台读取用户选中的备份文件并解析，成功后弹出“合并 / 覆盖”选择框。
+     *
+     * @param uri 备份文件的 Content Uri
+     */
+    private void readJsonBackup(final Uri uri) {
+        new AsyncTask<Void, Void, Object>() {
+            @Override
+            protected Object doInBackground(Void... params) {
+                try {
+                    String text = readBackupText(uri);
+                    if (BackupCipher.isEncrypted(text)) {
+                        // 加密备份原样交给界面要密码，密码校验放在后台任务里做
+                        return text;
+                    }
+                    return BackupCodec.decode(text);
+                } catch (Exception e) {
+                    Log.e(TAG, "read json backup failed", e);
+                    return getString(R.string.restore_json_read_failed,
+                            String.valueOf(e.getMessage()));
+                }
+            }
+
+            @Override
+            protected void onPostExecute(Object value) {
+                if (value instanceof BackupCodec.Document) {
+                    showRestoreModeDialog((BackupCodec.Document) value);
+                } else if (BackupCipher.isEncrypted(String.valueOf(value))) {
+                    showRestorePasswordDialog(String.valueOf(value));
+                } else {
+                    JsonTaskResult failure = new JsonTaskResult();
+                    failure.message = String.valueOf(value);
+                    showJsonResultDialog(failure);
+                }
+            }
+        }.execute();
+    }
+
+    /**
+     * 加密备份的密码输入框。
+     *
+     * @param envelope 加密信封原文，密码正确后才会被解析成备份对象
+     */
+    private void showRestorePasswordDialog(final String envelope) {
+        final int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        final EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setHint(R.string.restore_password_hint);
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(pad, pad / 2, pad, 0);
+        container.addView(input);
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.restore_password_title)
+                .setMessage(R.string.restore_password_message)
+                .setView(container)
+                .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        decryptAndRestore(envelope, input.getText().toString());
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    /**
+     * 后台解密并解析备份；PBKDF2 迭代次数较高，不能放在主线程。
+     */
+    private void decryptAndRestore(final String envelope, final String password) {
+        new AsyncTask<Void, Void, Object>() {
+            @Override
+            protected Object doInBackground(Void... params) {
+                try {
+                    return BackupCodec.decode(BackupCipher.decrypt(envelope, password));
+                } catch (Exception e) {
+                    Log.e(TAG, "decrypt backup failed", e);
+                    return getString(R.string.restore_password_failed,
+                            String.valueOf(e.getMessage()));
+                }
+            }
+
+            @Override
+            protected void onPostExecute(Object value) {
+                if (value instanceof BackupCodec.Document) {
+                    showRestoreModeDialog((BackupCodec.Document) value);
+                } else {
+                    showRestorePasswordError(envelope, String.valueOf(value));
+                }
+            }
+        }.execute();
+    }
+
+    /**
+     * 密码错误或文件损坏时提示原因，并允许直接重试，不必重新挑一遍文件。
+     */
+    private void showRestorePasswordError(final String envelope, String message) {
+        if (isFinishing()) {
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.restore_password_title)
+                .setMessage(message)
+                .setPositiveButton(R.string.restore_password_retry,
+                        new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface dialog, int which) {
+                                showRestorePasswordDialog(envelope);
+                            }
+                        })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    /**
+     * 读取备份文件全部文本，超过 {@link #MAX_BACKUP_FILE_BYTES} 时中止，防止误选大文件。
+     */
+    private String readBackupText(Uri uri) throws IOException {
+        InputStream in = getContentResolver().openInputStream(uri);
+        if (in == null) {
+            throw new IOException("openInputStream returned null");
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int total = 0;
+        int read;
+        try {
+            while ((read = in.read(buffer)) != -1) {
+                total += read;
+                if (total > MAX_BACKUP_FILE_BYTES) {
+                    throw new IOException("backup file larger than " + MAX_BACKUP_FILE_BYTES);
+                }
+                out.write(buffer, 0, read);
+            }
+        } finally {
+            in.close();
+        }
+        return new String(out.toByteArray(), "UTF-8");
+    }
+
+    /**
+     * 展示备份内容摘要，让用户选择合并恢复还是覆盖恢复。
+     *
+     * @param document 已解析的备份对象
+     */
+    private void showRestoreModeDialog(final BackupCodec.Document document) {
+        if (document.noteCount() == 0) {
+            Toast.makeText(this, R.string.restore_json_nothing, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle(R.string.restore_json_dialog_title);
+        builder.setMessage(getString(R.string.restore_json_confirm,
+                document.noteCount(), document.folderCount()));
+        builder.setPositiveButton(R.string.restore_mode_merge,
+                new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        performJsonRestore(document, false);
+                    }
+                });
+        builder.setNegativeButton(R.string.restore_mode_overwrite,
+                new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        confirmOverwriteRestore(document);
+                    }
+                });
+        builder.setNeutralButton(android.R.string.cancel, null);
+        builder.show();
+    }
+
+    /**
+     * 覆盖式恢复是破坏性操作，先做二次确认。
+     */
+    private void confirmOverwriteRestore(final BackupCodec.Document document) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle(R.string.restore_mode_overwrite);
+        builder.setMessage(R.string.restore_overwrite_warning);
+        builder.setPositiveButton(R.string.restore_mode_overwrite,
+                new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        performJsonRestore(document, true);
+                    }
+                });
+        builder.setNegativeButton(android.R.string.cancel, null);
+        builder.show();
+    }
+
+    /**
+     * 后台执行恢复；成功时刷新列表并显示统计结果。
+     *
+     * @param document  备份对象
+     * @param overwrite true 覆盖恢复，false 合并追加
+     */
+    private void performJsonRestore(final BackupCodec.Document document, final boolean overwrite) {
+        new AsyncTask<Void, Void, JsonTaskResult>() {
+            @Override
+            protected JsonTaskResult doInBackground(Void... params) {
+                JsonTaskResult result = new JsonTaskResult();
+                try {
+                    BackupRepository.RestoreReport report =
+                            BackupRepository.restore(getContentResolver(), document, overwrite);
+                    result.success = true;
+                    if (report.removedNotes > 0) {
+                        result.message = getString(R.string.restore_json_success_with_removed,
+                                report.removedNotes, report.insertedNotes, report.createdFolders);
+                    } else {
+                        result.message = getString(R.string.restore_json_success,
+                                report.insertedNotes, report.createdFolders);
+                    }
+                } catch (Exception e) {
+                    Log.e(TAG, "restore from json failed", e);
+                    result.message = getString(R.string.restore_json_failed,
+                            String.valueOf(e.getMessage()));
+                }
+                return result;
+            }
+
+            @Override
+            protected void onPostExecute(JsonTaskResult result) {
+                showJsonResultDialog(result);
+                if (result.success) {
+                    // 置空游标后重新查询，让新恢复的便签立即出现在列表里
+                    mNotesListAdapter.changeCursor(null);
+                    startAsyncNotesListQuery();
+                }
+            }
+        }.execute();
+    }
+
+    /**
+     * 统一的处理结果提示框（备份 / 恢复共用）。
+     */
+    private void showJsonResultDialog(JsonTaskResult result) {
+        if (isFinishing()) {
+            return;
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setMessage(result.message);
+        builder.setPositiveButton(android.R.string.ok, null);
+        builder.show();
     }
 
     /**

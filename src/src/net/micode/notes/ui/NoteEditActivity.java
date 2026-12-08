@@ -19,6 +19,7 @@ package net.micode.notes.ui;
 import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.app.PendingIntent;
 import android.app.SearchManager;
 import android.appwidget.AppWidgetManager;
@@ -29,7 +30,11 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.text.SpannableStringBuilder;
+import android.text.style.ForegroundColorSpan;
 import android.graphics.drawable.BitmapDrawable;
 import android.net.Uri;
 import android.os.AsyncTask;
@@ -51,8 +56,10 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.View.OnClickListener;
 import android.view.WindowManager;
+import android.widget.AdapterView;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.CompoundButton.OnCheckedChangeListener;
@@ -60,6 +67,7 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -71,6 +79,7 @@ import net.micode.notes.data.Notes.TextNote;
 import net.micode.notes.model.WorkingNote;
 import net.micode.notes.model.WorkingNote.NoteSettingChangedListener;
 import net.micode.notes.tool.DataUtils;
+import net.micode.notes.tool.HistoryDiffPolicy;
 import net.micode.notes.tool.HistoryPolicy;
 import net.micode.notes.tool.NoteImageUtils;
 import net.micode.notes.tool.NotePasswordUtils;
@@ -86,10 +95,12 @@ import java.io.File;
 import java.text.DateFormat;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.List;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import net.micode.notes.tool.AppLanguage;
 
 
 /**
@@ -218,6 +229,15 @@ public class NoteEditActivity extends Activity implements OnClickListener,
     // 当前弹出的密码对话框引用，退出页面时需关闭以防窗口泄漏
     private boolean mPasswordVerified;
     private AlertDialog mPasswordDialog;
+
+    @Override
+    /**
+     * 本次维护新增：应用内语言切换——在界面创建之前套用用户选择的界面语言
+     * （未选择时跟随系统），各 Activity 都加一遍才能让整个应用文案保持一致。
+     */
+    protected void attachBaseContext(Context newBase) {
+        super.attachBaseContext(AppLanguage.wrap(newBase));
+    }
 
     @Override
     /**
@@ -524,6 +544,21 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         mNoteHeaderHolder.ibSetBgColor = (ImageView) findViewById(R.id.btn_set_bg_color);
         mNoteHeaderHolder.ibSetBgColor.setOnClickListener(this);
         mNoteEditor = (NoteEditText) findViewById(R.id.note_edit_view);
+        // 本次维护新增：点按正文里的图片区域，全屏查看原图
+        mNoteEditor.setOnTouchListener(new View.OnTouchListener() {
+            public boolean onTouch(View v, MotionEvent event) {
+                if (event.getAction() != MotionEvent.ACTION_UP) {
+                    return false;
+                }
+                String fileName = findImageNameAt(
+                        mNoteEditor.getOffsetForPosition(event.getX(), event.getY()));
+                if (fileName == null) {
+                    return false;
+                }
+                showImagePreview(fileName);
+                return true;
+            }
+        });
         mNoteEditorPanel = findViewById(R.id.sv_note_edit);
         mNoteBgColorSelector = findViewById(R.id.note_bg_color_selector);
         for (int id : sBgSelectorBtnsMap.keySet()) {
@@ -778,6 +813,77 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         mNoteEditor.setSelection(Math.min(cursor + block.length(), editable.length()));
         // 图片插入属于明确的内容变更，立即保存一次，保证列表摘要与数据库同步
         saveNote();
+    }
+
+    /**
+     * 判断某个字符偏移是否落在图片 Span 上，是则返回对应文件名。
+     *
+     * @param offset 由触摸坐标换算出的字符偏移
+     * @return 图片文件名；不在图片上返回 null
+     */
+    private String findImageNameAt(int offset) {
+        if (mNoteEditor == null) {
+            return null;
+        }
+        Editable text = mNoteEditor.getText();
+        if (text == null || text.length() == 0) {
+            return null;
+        }
+        ImageSpan[] spans = text.getSpans(0, text.length(), ImageSpan.class);
+        for (ImageSpan span : spans) {
+            int start = text.getSpanStart(span);
+            int end = text.getSpanEnd(span);
+            if (offset >= start && offset <= end) {
+                Object source = span.getSource();
+                if (source instanceof String) {
+                    return (String) source;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 全屏预览一张正文图片，点击任意位置关闭。
+     *
+     * <p>预览用的位图按屏幕尺寸解码，关闭时立即回收，避免大图在内存里滞留。</p>
+     *
+     * @param fileName 图片文件名
+     */
+    private void showImagePreview(String fileName) {
+        File file = NoteImageUtils.getImageFile(this, fileName);
+        final Bitmap bitmap = NoteImageUtils.decodeSized(file,
+                getResources().getDisplayMetrics().widthPixels,
+                getResources().getDisplayMetrics().heightPixels);
+        if (bitmap == null) {
+            Toast.makeText(this, R.string.image_preview_failed, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ImageView imageView = new ImageView(this);
+        imageView.setImageBitmap(bitmap);
+        imageView.setAdjustViewBounds(true);
+        imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        imageView.setBackgroundColor(Color.BLACK);
+        imageView.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final Dialog dialog = new Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        dialog.setContentView(imageView);
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            public void onDismiss(DialogInterface d) {
+                // 先解除引用再回收，防止正在绘制的位图被回收导致崩溃
+                imageView.setImageDrawable(null);
+                if (!bitmap.isRecycled()) {
+                    bitmap.recycle();
+                }
+            }
+        });
+        imageView.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        });
+        dialog.show();
     }
 
     /**
@@ -1163,17 +1269,24 @@ public class NoteEditActivity extends Activity implements OnClickListener,
     }
 
     /**
-     * 本次维护新增：弹出当前便签的历史版本列表。
-     * 按归档时间由新到旧展示“时间 + 摘要”，点击某一版本后可将其正文回滚到编辑区；
-     * 历史数据通过 Notes.CONTENT_HISTORY_URI 查询，条数上限与过期版本清理由 NotesProvider 负责。
+     * 本次维护增强：弹出当前便签的历史版本列表。
+     *
+     * <p>每条按“归档时间 · 版本号 · 摘要”展示，版本号按由新到旧编号（V1 为最近一次被覆盖的正文）。
+     * 点击某条先进入预览：显示该版本完整正文，以及与当前正文相比的行差异，用户确认后才恢复；
+     * 长按某条只删除这一个版本，标题栏下方的“清空历史”用于一次性清掉该便签的全部版本。
+     * 历史数据通过 {@link Notes#CONTENT_HISTORY_URI} 查询，条数上限与过期版本清理由 NotesProvider 负责。
      */
     private void showHistoryDialog() {
         if (!mWorkingNote.existInDatabase()) {
             showToast(R.string.history_empty);
             return;
         }
-        final String[] versionContents = new String[HistoryPolicy.MAX_VERSIONS_PER_NOTE];
-        final String[] items = new String[HistoryPolicy.MAX_VERSIONS_PER_NOTE];
+        final int limit = HistoryPolicy.MAX_VERSIONS_PER_NOTE;
+        final long[] versionIds = new long[limit];
+        final String[] versionContents = new String[limit];
+        final String[] versionTimes = new String[limit];
+        final String[] versionSnippets = new String[limit];
+        final String[] itemTexts = new String[limit];
         int size = 0;
 
         Cursor cursor = getContentResolver().query(Notes.CONTENT_HISTORY_URI,
@@ -1184,12 +1297,13 @@ public class NoteEditActivity extends Activity implements OnClickListener,
                 Notes.HistoryColumns.SAVED_DATE + " DESC, " + Notes.HistoryColumns.ID + " DESC");
         if (cursor != null) {
             try {
-                while (cursor.moveToNext() && size < HistoryPolicy.MAX_VERSIONS_PER_NOTE) {
+                while (cursor.moveToNext() && size < limit) {
+                    versionIds[size] = cursor.getLong(0);
                     versionContents[size] = cursor.getString(1);
                     String snippet = cursor.getString(2);
-                    String time = DateFormat.getDateTimeInstance(DateFormat.SHORT,
+                    versionTimes[size] = DateFormat.getDateTimeInstance(DateFormat.SHORT,
                             DateFormat.SHORT).format(new Date(cursor.getLong(3)));
-                    items[size] = getString(R.string.history_item_format, time, snippet);
+                    versionSnippets[size] = snippet;
                     size++;
                 }
             } finally {
@@ -1203,33 +1317,182 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         }
 
         final int itemCount = size;
+        // 版本号按时间正序编号：最早被覆盖的正文记为第 1 版，列表本身仍按时间倒序展示，
+        // 这样“第 N 版”就是第 N 次被覆盖的内容，和用户看到的时间顺序一致。
+        for (int i = 0; i < itemCount; i++) {
+            itemTexts[i] = getString(R.string.history_item_format, versionTimes[i],
+                    itemCount - i, versionSnippets[i]);
+        }
         final String[] shownItems = new String[itemCount];
-        System.arraycopy(items, 0, shownItems, 0, itemCount);
+        System.arraycopy(itemTexts, 0, shownItems, 0, itemCount);
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle(R.string.history_dialog_title);
+        builder.setTitle(getString(R.string.history_dialog_title_with_count, itemCount));
         builder.setIcon(android.R.drawable.ic_menu_recent_history);
         builder.setItems(shownItems, new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dialog, int which) {
                 if (which < 0 || which >= itemCount) {
                     return;
                 }
-                final String content = versionContents[which] == null ? "" : versionContents[which];
-                new AlertDialog.Builder(NoteEditActivity.this)
-                        .setTitle(R.string.history_dialog_title)
-                        .setMessage(R.string.history_restore_confirm)
-                        .setPositiveButton(android.R.string.ok,
-                                new DialogInterface.OnClickListener() {
-                                    public void onClick(DialogInterface dialog, int id) {
-                                        restoreFromHistory(content);
-                                    }
-                                })
-                        .setNegativeButton(android.R.string.cancel, null)
-                        .show();
+                // 先预览再决定，避免“点一下就覆盖当前正文”的误操作
+                showHistoryPreview(versionContents[which]);
             }
         });
+        builder.setNeutralButton(R.string.history_clear_all,
+                new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        confirmClearHistory();
+                    }
+                });
         builder.setNegativeButton(android.R.string.cancel, null);
-        builder.show();
+        AlertDialog listDialog = builder.create();
+        listDialog.show();
+        listDialog.getListView().setOnItemLongClickListener(
+                new AdapterView.OnItemLongClickListener() {
+                    public boolean onItemLongClick(AdapterView<?> parent, View view,
+                            int position, long id) {
+                        if (position >= 0 && position < itemCount) {
+                            confirmDeleteVersion(versionIds[position]);
+                        }
+                        return true;
+                    }
+                });
+    }
+
+    /**
+     * 预览单个历史版本：展示完整正文与“相对当前正文”的行差异，由用户决定是否恢复。
+     *
+     * @param content 历史版本正文
+     */
+    private void showHistoryPreview(final String content) {
+        final String safeContent = content == null ? "" : content;
+        HistoryDiffPolicy.Diff diff = HistoryDiffPolicy.compare(mWorkingNote.getContent(),
+                safeContent);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        int maxHeight = (int) (getResources().getDisplayMetrics().heightPixels * 0.45f);
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+
+        TextView body = new TextView(this);
+        body.setText(safeContent.length() == 0 ? getString(R.string.history_empty_content)
+                : safeContent);
+        body.setTextSize(15);
+        body.setTextIsSelectable(true);
+        body.setPadding(pad, pad / 2, pad, pad / 2);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(body);
+        container.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, maxHeight));
+
+        TextView summary = new TextView(this);
+        summary.setText(diff.isIdentical() ? getString(R.string.history_diff_same)
+                : getString(R.string.history_diff_format, diff.getAdded(), diff.getRemoved()));
+        summary.setTextSize(13);
+        summary.setPadding(pad, pad / 2, pad, pad / 2);
+        container.addView(summary);
+
+        if (!diff.isIdentical()) {
+            container.addView(buildDiffView(diff, safeContent, pad),
+                    new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                            (int) (getResources().getDisplayMetrics().heightPixels * 0.22f)));
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.history_preview_title)
+                .setView(container)
+                .setPositiveButton(R.string.history_restore_button,
+                        new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface dialog, int which) {
+                                restoreFromHistory(safeContent);
+                            }
+                        })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    /**
+     * 生成“当前正文 → 目标版本”的逐行差异视图。
+     *
+     * <p>恢复后会删除的行用红色 “-” 前缀显示，恢复后会新增的行用绿色 “+” 前缀显示，
+     * 超过 {@link HistoryDiffPolicy#DEFAULT_MAX_DIFF_LINES} 行时直接截断并提示剩余行数，
+     * 避免超长便签把对话框撑得没法操作。
+     *
+     * @param diff          行差异统计，用来计算还有多少行没有展示
+     * @param targetContent 目标历史版本正文
+     * @param pad           内边距
+     * @return 可滚动的差异文本视图
+     */
+    private View buildDiffView(HistoryDiffPolicy.Diff diff, String targetContent, int pad) {
+        List<String> lines = HistoryDiffPolicy.diffLines(mWorkingNote.getContent(),
+                targetContent, HistoryDiffPolicy.DEFAULT_MAX_DIFF_LINES);
+        SpannableStringBuilder text = new SpannableStringBuilder();
+        for (String line : lines) {
+            int start = text.length();
+            text.append(line).append('\n');
+            int color = line.startsWith(HistoryDiffPolicy.PREFIX_ADDED) ? 0xff2e7d32 : 0xffc62828;
+            text.setSpan(new ForegroundColorSpan(color), start, text.length(),
+                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        int rest = diff.getAdded() + diff.getRemoved() - lines.size();
+        if (rest > 0) {
+            text.append(getString(R.string.history_diff_more, rest));
+        }
+        TextView diffView = new TextView(this);
+        diffView.setText(text);
+        diffView.setTextSize(13);
+        diffView.setTypeface(Typeface.MONOSPACE);
+        diffView.setPadding(pad, 0, pad, pad / 2);
+        diffView.setTextIsSelectable(true);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(diffView);
+        return scroll;
+    }
+
+    /**
+     * 删除单个历史版本（历史列表长按触发）。
+     *
+     * @param historyId 历史版本在 note_history 表中的主键
+     */
+    private void confirmDeleteVersion(final long historyId) {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.history_delete_version)
+                .setMessage(R.string.history_delete_version_confirm)
+                .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        int deleted = getContentResolver().delete(
+                                ContentUris.withAppendedId(Notes.CONTENT_HISTORY_URI, historyId),
+                                null, null);
+                        if (deleted > 0) {
+                            showToast(R.string.history_version_deleted);
+                        } else {
+                            showToast(R.string.history_delete_failed);
+                        }
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    /**
+     * 清空当前便签的全部历史版本（历史列表“清空历史”按钮触发）。
+     */
+    private void confirmClearHistory() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.history_clear_all)
+                .setMessage(R.string.history_clear_confirm)
+                .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        int deleted = getContentResolver().delete(Notes.CONTENT_HISTORY_URI,
+                                Notes.HistoryColumns.NOTE_ID + "=?",
+                                new String[] { String.valueOf(mWorkingNote.getNoteId()) });
+                        Toast.makeText(NoteEditActivity.this,
+                                getString(R.string.history_cleared, deleted),
+                                Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
     }
 
     /**
