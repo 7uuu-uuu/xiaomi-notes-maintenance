@@ -46,6 +46,7 @@ import net.micode.notes.R;
 import net.micode.notes.data.Notes;
 import net.micode.notes.data.Notes.NoteColumns;
 import net.micode.notes.gtask.remote.GTaskSyncService;
+import net.micode.notes.tool.AppLanguage;
 
 
 /**
@@ -78,6 +79,15 @@ public class NotesPreferenceActivity extends PreferenceActivity {
 
     // 标记用户是否刚刚点击了“添加账号”跳转到系统账户设置页
     private boolean mHasAddedAccount;
+
+    @Override
+    /**
+     * 本次维护新增：应用内语言切换——在界面创建之前套用用户选择的界面语言
+     * （未选择时跟随系统），各 Activity 都加一遍才能让整个应用文案保持一致。
+     */
+    protected void attachBaseContext(Context newBase) {
+        super.attachBaseContext(AppLanguage.wrap(newBase));
+    }
 
     @Override
     /**

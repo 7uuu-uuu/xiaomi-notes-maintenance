@@ -85,7 +85,7 @@
     <string name="info_note_deleted_forever">已彻底删除</string>
     <string name="history_dialog_title">历史版本</string>
     <string name="history_empty">暂无历史版本，便签被修改后会自动归档旧内容</string>
-    <string name="history_item_format">%1$s  %2$s</string>
+    <string name="history_item_format">%1$s · 第%2$d版 · %3$s</string>
     <string name="history_restore_confirm">确认用该版本替换当前内容？</string>
     <string name="history_restored">已恢复历史版本</string>
     <string name="info_note_enter_desktop">已添加到桌面</string>
@@ -102,7 +102,7 @@
     <string name="error_note_empty_for_send_to_desktop">不能将空便签发送到桌面</string>
     <string name="success_sdcard_export">导出成功</string>
     <string name="failed_sdcard_export">导出失败</string>
-    <string name="format_exported_file_location">已将文本文件(%1$s)输出至SD卡(%2$s)目录</string>
+    <string name="format_exported_file_location">已将文本文件(%1$s)导出至「下载」目录下的 %2$s</string>
     <!-- Sync -->
     <string name="ticker_syncing">同步便签...</string>
     <string name="ticker_success">同步成功</string>
@@ -224,4 +224,105 @@
     <string name="toast_favorited">已收藏，可在收藏夹查看</string>
     <string name="toast_unfavorited">已取消收藏</string>
 
+    <!-- 本次维护新增：JSON 全量备份与恢复 -->
+    <string name="menu_backup_json">备份为 JSON 文件</string>
+    <string name="menu_restore_json">从备份恢复</string>
+    <string name="backup_json_dialog_title">备份便签</string>
+    <string name="backup_json_success">已导出 %1$d 条便签、%2$d 个文件夹</string>
+    <string name="backup_choice_plain">明文 JSON（可直接阅读）</string>
+    <string name="backup_choice_encrypted">用密码加密（AES-GCM）</string>
+    <string name="backup_password_title">设置备份密码</string>
+    <string name="backup_password_hint">至少 %1$d 位</string>
+    <string name="backup_password_confirm_hint">再次输入密码</string>
+    <string name="backup_password_too_short">密码至少 %1$d 位</string>
+    <string name="backup_password_mismatch">两次输入的密码不一致</string>
+    <string name="backup_json_success_encrypted">已生成加密备份：%1$d 条便签、%2$d 个文件夹。请牢记密码，忘记后无法找回。</string>
+    <string name="restore_password_title">这是加密备份</string>
+    <string name="restore_password_message">请输入创建这份备份时设置的密码。</string>
+    <string name="restore_password_hint">备份密码</string>
+    <string name="restore_password_failed">无法解密备份：%1$s</string>
+    <string name="restore_password_retry">重新输入密码</string>
+    <string name="backup_json_failed">备份失败：%1$s</string>
+    <string name="backup_json_write_failed">无法写入所选文件</string>
+    <string name="restore_json_dialog_title">恢复便签</string>
+    <string name="restore_json_read_failed">读取备份失败：%1$s</string>
+    <string name="restore_json_confirm">该备份包含 %1$d 条便签、%2$d 个文件夹。请选择恢复方式：</string>
+    <string name="restore_mode_merge">合并追加</string>
+    <string name="restore_mode_overwrite">覆盖恢复</string>
+    <string name="restore_overwrite_warning">覆盖恢复会先删除现有全部便签与文件夹，且无法撤销。确认继续？</string>
+    <string name="restore_json_success">恢复完成：新增 %1$d 条便签，新建 %2$d 个文件夹</string>
+    <string name="restore_json_success_with_removed">恢复完成：清理 %1$d 条旧便签，新增 %2$d 条便签，新建 %3$d 个文件夹</string>
+    <string name="restore_json_failed">恢复失败：%1$s</string>
+    <string name="restore_json_nothing">该备份里没有便签</string>
+
+    <!-- 本次维护新增：图片附件管理与预览 -->
+    <string name="menu_image_manager">图片管理</string>
+    <string name="image_manager_title">图片附件</string>
+    <string name="image_manager_summary">共 %1$d 张图片，占用 %2$s</string>
+    <string name="image_manager_orphan">其中 %1$d 张已不被任何便签引用，可回收 %2$s</string>
+    <string name="image_manager_clean">清理未引用图片</string>
+    <string name="image_manager_clean_confirm">将删除 %1$d 张没有被引用的图片（约 %2$s）。回收站中便签仍引用到的图片会保留。确认继续？</string>
+    <string name="image_manager_clean_done">已清理 %1$d 张图片，回收约 %2$s</string>
+    <string name="image_manager_empty">还没有插入过图片</string>
+    <string name="image_preview_failed">图片文件已丢失</string>
+
+    <!-- 本次维护增强：历史版本列表与预览 -->
+    <string name="history_dialog_title_with_count">历史版本（%1$d 条）</string>
+    <string name="history_preview_title">预览该版本</string>
+    <string name="history_diff_format">相对当前正文：新增 %1$d 行，删除 %2$d 行</string>
+    <string name="history_diff_more">……以及另外 %1$d 行未展示</string>
+    <string name="history_diff_same">与当前正文完全一致</string>
+    <string name="history_restore_button">恢复此版本</string>
+    <string name="history_empty_content">（该版本内容为空）</string>
+    <string name="history_delete_version">删除该版本</string>
+    <string name="history_delete_version_confirm">该版本将从历史记录中删除，确定继续？</string>
+    <string name="history_version_deleted">已删除该版本</string>
+    <string name="history_delete_failed">删除失败，请重试</string>
+    <string name="history_clear_all">清空历史</string>
+    <string name="history_clear_confirm">将删除该便签的全部历史版本，当前正文不受影响。确定继续？</string>
+    <string name="history_cleared">已清空 %1$d 条历史版本</string>
+
+    <!-- 本次维护新增：Markdown 导出与统计面板 -->
+    <string name="menu_export_markdown">导出为 Markdown</string>
+    <string name="markdown_meta_line">%1$d 条便签 · 导出于 %2$s</string>
+    <string name="markdown_folder_prefix">文件夹：</string>
+    <string name="markdown_root_section">未分类</string>
+    <string name="markdown_pinned_label">置顶</string>
+    <string name="markdown_export_success">已导出 %1$d 条便签到 %2$s/%3$s</string>
+    <string name="markdown_export_empty">没有可导出的便签</string>
+    <string name="markdown_export_failed">Markdown 导出失败：%1$s</string>
+    <string name="menu_notes_stats">便签统计</string>
+    <string name="stats_title">便签统计</string>
+    <string name="stats_summary_format">%1$d 条便签 · %2$d 个文件夹 · 回收站 %3$d 条</string>
+    <string name="stats_pinned_format">置顶：%1$d</string>
+    <string name="stats_favorites_format">收藏：%1$d</string>
+    <!-- 本次维护新增：应用内中英文切换 -->
+    <string name="menu_language">语言</string>
+    <string name="menu_language_format">语言：%1$s</string>
+    <string name="language_english">English</string>
+    <string name="language_chinese">中文</string>
+    <string name="stats_locked_format">加密：%1$d</string>
+    <string name="stats_images_format">含图片便签：%1$d</string>
+    <string name="stats_history_format">历史版本：%1$d</string>
+    <string name="stats_chars_format">正文字符总数：%1$d</string>
+    <string name="stats_image_size_format">图片占用：%1$s</string>
+    <string name="stats_tags_title">标签排行</string>
+    <string name="stats_tags_empty">还没有使用标签</string>
+    <string name="stats_week_title">最近 7 天修改</string>
+    <string name="stats_week_total_format">共 %1$d 条</string>
+    <string name="stats_empty">还没有便签</string>
+
+    <!-- 本次维护补齐：历史缺失的简体文案 -->
+    <string name="file_path">/MIUI/notes/</string>
+    <string name="file_name_txt_format">notes_%s.txt</string>
+    <string name="format_folder_files_count">(%d)</string>
+    <string name="preferences_last_sync_time_format">yyyy-MM-dd hh:mm:ss</string>
+    <string name="toast_note_pinned">便签已置顶</string>
+    <string name="toast_note_unpinned">已取消置顶</string>
+    <string name="menu_trash">回收站</string>
+    <string name="menu_delete_permanently">彻底删除</string>
+    <string name="alert_message_restore">确认将这条便签恢复到根目录？</string>
+    <string name="alert_message_delete_permanently">确认彻底删除这条便签？该操作不可撤销。</string>
+    <string name="toast_note_restored">便签已恢复</string>
+    <string name="toast_note_deleted_permanently">便签已彻底删除</string>
 </resources>

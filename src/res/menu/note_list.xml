@@ -25,6 +25,30 @@
         android:id="@+id/menu_export_text"
         android:title="@string/menu_export_text"/>
 
+    <!-- 本次维护新增：导出为 Markdown（保留层级与标签，便于二次编辑） -->
+    <item
+        android:id="@+id/menu_export_markdown"
+        android:title="@string/menu_export_markdown"/>
+
+    <!-- 本次维护新增：JSON 全量备份与恢复入口（备份/恢复彼此独立，备份在前便于理解） -->
+    <item
+        android:id="@+id/menu_backup_json"
+        android:title="@string/menu_backup_json"/>
+
+    <item
+        android:id="@+id/menu_restore_json"
+        android:title="@string/menu_restore_json"/>
+
+    <!-- 本次维护新增：图片附件管理（占用统计 / 清理孤儿图片） -->
+    <item
+        android:id="@+id/menu_image_manager"
+        android:title="@string/menu_image_manager"/>
+
+    <!-- 本次维护新增：便签统计面板（数量、标签排行、近 7 天改动） -->
+    <item
+        android:id="@+id/menu_notes_stats"
+        android:title="@string/menu_notes_stats"/>
+
     <item
         android:id="@+id/menu_sync"
         android:title="@string/menu_sync"/>
@@ -59,4 +83,9 @@
     <item
         android:id="@+id/menu_favorite"
         android:title="@string/menu_favorite"/>
+
+    <!-- 本次维护新增：应用内中英文切换（只影响本应用界面语言，不改系统语言） -->
+    <item
+        android:id="@+id/menu_language"
+        android:title="@string/menu_language"/>
 </menu>

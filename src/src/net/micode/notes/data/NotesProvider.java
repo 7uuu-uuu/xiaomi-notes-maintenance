@@ -65,6 +65,9 @@ public class NotesProvider extends ContentProvider {
     // URI 匹配码常量：7-历史版本表 note_history 集合
     private static final int URI_HISTORY         = 7;
 
+    // URI 匹配码常量：9-历史版本表中的单条版本（支持按版本删除 / 清空历史）
+    private static final int URI_HISTORY_ITEM    = 9;
+
     // URI 匹配码常量：8-便签全文搜索（同时匹配摘要与正文，返回完整的 note 列供列表使用）
     private static final int URI_SEARCH_TEXT     = 8;
 
@@ -79,6 +82,7 @@ public class NotesProvider extends ContentProvider {
         mMatcher.addURI(Notes.AUTHORITY, SearchManager.SUGGEST_URI_PATH_QUERY, URI_SEARCH_SUGGEST);
         mMatcher.addURI(Notes.AUTHORITY, SearchManager.SUGGEST_URI_PATH_QUERY + "/*", URI_SEARCH_SUGGEST);
         mMatcher.addURI(Notes.AUTHORITY, "history", URI_HISTORY);
+        mMatcher.addURI(Notes.AUTHORITY, "history/#", URI_HISTORY_ITEM);
         mMatcher.addURI(Notes.AUTHORITY, "search_text", URI_SEARCH_TEXT);
     }
 
@@ -405,6 +409,16 @@ public class NotesProvider extends ContentProvider {
                 }
                 count = db.delete(TABLE.NOTE,
                         NoteColumns.ID + "=" + id + parseSelection(selection), selectionArgs);
+                break;
+            case URI_HISTORY:
+                // 清空某条便签的历史版本，selection 通常为 note_id=?，由调用方保证不越界
+                count = db.delete(TABLE.HISTORY, selection, selectionArgs);
+                break;
+            case URI_HISTORY_ITEM:
+                id = uri.getPathSegments().get(1);
+                count = db.delete(TABLE.HISTORY,
+                        Notes.HistoryColumns.ID + "=" + id + parseSelection(selection),
+                        selectionArgs);
                 break;
             case URI_DATA:
                 count = db.delete(TABLE.DATA, selection, selectionArgs);

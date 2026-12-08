@@ -16,9 +16,13 @@
 
 package net.micode.notes.tool;
 
+import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Environment;
+import android.provider.MediaStore;
 import android.text.TextUtils;
 import android.text.format.DateFormat;
 import android.util.Log;
@@ -30,16 +34,18 @@ import net.micode.notes.data.Notes.DataConstants;
 import net.micode.notes.data.Notes.NoteColumns;
 
 import java.io.File;
-import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.PrintStream;
+import java.io.UnsupportedEncodingException;
 
 
 /**
  * 便签数据备份与文本导出工具类（单例模式）。
- * 负责检测外部存储（SD 卡）挂载状态、在 SD 卡指定目录下按日期创建导出文本文件，
- * 并委托静态内部类 TextExport 将所有文件夹（含通话便签）及根目录便签格式化导出为可读 TXT 文件。
+ * 负责把全部便签导出为可读 TXT 文件：Android 10 及以上通过 MediaStore 写入“下载/MIUINotes”
+ * （分区存储，无需存储权限），Android 9 及以下写入外部存储公开下载目录下的同一子目录，
+ * 并委托静态内部类 TextExport 完成按文件夹、按便签的格式化写盘。
  */
 public class BackupUtils {
     private static final String TAG = "BackupUtils";
@@ -175,6 +181,12 @@ public class BackupUtils {
         private String mFileName;
         private String mFileDirectory;
 
+        // 导出目标子目录名，位于系统“下载”目录下（Android 10+ 由 MediaStore 管理）
+        private static final String EXPORT_SUB_DIR = "MIUINotes";
+
+        // Android 10+ 通过 MediaStore 插入的记录 Uri，写入完成后需清除 IS_PENDING 才真正可见
+        private Uri mPendingUri;
+
         /**
          * 构造文本导出器，加载格式化字符串数组资源。
          *
@@ -296,7 +308,8 @@ public class BackupUtils {
          * @return 导出执行状态码
          */
         public int exportToText() {
-            if (!externalStorageAvailable()) {
+            // 分区存储（Android 10+）下不再依赖外部存储挂载状态，只有旧版本才需要检查
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !externalStorageAvailable()) {
                 Log.d(TAG, "Media was not mounted");
                 return STATE_SD_CARD_UNMOUONTED;
             }
@@ -355,6 +368,8 @@ public class BackupUtils {
                 noteCursor.close();
             }
             ps.close();
+            // Android 10 及以上走 MediaStore 时，写入完成后需清除 IS_PENDING，文件才会对其他应用可见
+            finishExport();
 
             return STATE_SUCCESS;
         }
@@ -363,71 +378,161 @@ public class BackupUtils {
          * Get a print stream pointed to the file {@generateExportedTextFile}
          */
         /**
-         * 在 SD 卡上生成导出目标 TXT 文件，并创建指向该文件的 PrintStream 打印流。
+         * 打开导出目标文件的打印流。目标位置按系统版本分流：
+         * Android 10（API 29）及以上通过 MediaStore 写入“下载/MIUINotes”，无需存储权限；
+         * 低版本写入外部存储公开目录 {@link Environment#DIRECTORY_DOWNLOADS} 下的 MIUINotes。
          *
          * @return 创建成功的 PrintStream；若文件创建或打开失败则返回 null
          */
         private PrintStream getExportToTextPrintStream() {
-            File file = generateFileMountedOnSDcard(mContext, R.string.file_path,
-                    R.string.file_name_txt_format);
-            if (file == null) {
+            OutputStream os = openExportOutputStream();
+            if (os == null) {
                 Log.e(TAG, "create file to exported failed");
                 return null;
             }
-            mFileName = file.getName();
-            mFileDirectory = mContext.getString(R.string.file_path);
-            PrintStream ps = null;
             try {
-                FileOutputStream fos = new FileOutputStream(file);
-                ps = new PrintStream(fos);
-            } catch (FileNotFoundException e) {
-                e.printStackTrace();
-                return null;
-            } catch (NullPointerException e) {
-                e.printStackTrace();
+                return new PrintStream(os, false, "UTF-8");
+            } catch (UnsupportedEncodingException e) {
+                Log.e(TAG, e.toString());
+                closeQuietly(os);
                 return null;
             }
-            return ps;
-        }
-    }
-
-    /**
-     * Generate the text file to store imported data
-     */
-    /**
-     * 在外部存储卡指定目录下按当前日期（yyyyMMdd）生成导出文件；若目录或文件不存在则自动创建。
-     *
-     * @param context             上下文对象
-     * @param filePathResId       导出目录路径的字符串资源 ID
-     * @param fileNameFormatResId 导出文件名格式模板的字符串资源 ID
-     * @return 创建成功的 File 对象；发生权限或 I/O 异常时返回 null
-     */
-    private static File generateFileMountedOnSDcard(Context context, int filePathResId, int fileNameFormatResId) {
-        StringBuilder sb = new StringBuilder();
-        sb.append(Environment.getExternalStorageDirectory());
-        sb.append(context.getString(filePathResId));
-        File filedir = new File(sb.toString());
-        sb.append(context.getString(
-                fileNameFormatResId,
-                DateFormat.format(context.getString(R.string.format_date_ymd),
-                        System.currentTimeMillis())));
-        File file = new File(sb.toString());
-
-        try {
-            if (!filedir.exists()) {
-                filedir.mkdir();
-            }
-            if (!file.exists()) {
-                file.createNewFile();
-            }
-            return file;
-        } catch (SecurityException e) {
-            e.printStackTrace();
-        } catch (IOException e) {
-            e.printStackTrace();
         }
 
-        return null;
+        /**
+         * 按系统版本选择导出输出流的实现。
+         *
+         * @return 可写输出流；创建失败返回 null
+         */
+        private OutputStream openExportOutputStream() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                return openMediaStoreOutputStream();
+            }
+            return openLegacyOutputStream();
+        }
+
+        /**
+         * Android 10 及以上：通过 MediaStore 在“下载/MIUINotes”下登记一条文本记录并打开输出流。
+         * 该方式属于分区存储，不需要 WRITE_EXTERNAL_STORAGE 权限。
+         *
+         * @return 可写输出流；登记或打开失败返回 null
+         */
+        private OutputStream openMediaStoreOutputStream() {
+            String fileName = buildExportFileName();
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+            values.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                    Environment.DIRECTORY_DOWNLOADS + "/" + EXPORT_SUB_DIR);
+            // 写入期间标记为 pending，避免其他应用读到半截文件
+            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+
+            Uri uri = null;
+            try {
+                uri = mContext.getContentResolver()
+                        .insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) {
+                    Log.e(TAG, "insert MediaStore record failed");
+                    return null;
+                }
+                OutputStream os = mContext.getContentResolver().openOutputStream(uri);
+                if (os == null) {
+                    mContext.getContentResolver().delete(uri, null, null);
+                    return null;
+                }
+                mPendingUri = uri;
+                mFileName = fileName;
+                mFileDirectory = Environment.DIRECTORY_DOWNLOADS + "/" + EXPORT_SUB_DIR;
+                return os;
+            } catch (Exception e) {
+                Log.e(TAG, "open MediaStore stream failed: " + e);
+                if (uri != null) {
+                    mContext.getContentResolver().delete(uri, null, null);
+                }
+                return null;
+            }
+        }
+
+        /**
+         * Android 9 及以下：在外部存储公开下载目录下创建 MIUINotes 子目录并打开文件输出流。
+         * 该路径依赖清单中已声明的 WRITE_EXTERNAL_STORAGE 权限。
+         *
+         * @return 可写输出流；目录或文件创建失败返回 null
+         */
+        private OutputStream openLegacyOutputStream() {
+            if (!Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())) {
+                Log.d(TAG, "Media was not mounted");
+                return null;
+            }
+            File dir = new File(Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS), EXPORT_SUB_DIR);
+            if (!dir.exists() && !dir.mkdirs()) {
+                Log.e(TAG, "create export directory failed");
+                return null;
+            }
+            File file = new File(dir, buildExportFileName());
+            try {
+                if (!file.exists() && !file.createNewFile()) {
+                    Log.e(TAG, "create export file failed");
+                    return null;
+                }
+                mFileName = file.getName();
+                mFileDirectory = dir.getAbsolutePath();
+                return new FileOutputStream(file);
+            } catch (IOException e) {
+                Log.e(TAG, e.toString());
+                return null;
+            } catch (SecurityException e) {
+                Log.e(TAG, e.toString());
+                return null;
+            }
+        }
+
+        /**
+         * 生成导出文件名，形如 notes_20261207.txt。
+         *
+         * @return 导出文件名
+         */
+        private String buildExportFileName() {
+            return mContext.getString(R.string.file_name_txt_format,
+                    DateFormat.format(mContext.getString(R.string.format_date_ymd),
+                            System.currentTimeMillis()));
+        }
+
+        /**
+         * 导出收尾：把 MediaStore 记录的 IS_PENDING 置为 0，使文件真正出现在“下载”目录中。
+         * 低版本路径下无需处理。
+         */
+        private void finishExport() {
+            if (mPendingUri == null) {
+                return;
+            }
+            try {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                mContext.getContentResolver().update(mPendingUri, values, null, null);
+            } catch (Exception e) {
+                Log.e(TAG, "publish exported file failed: " + e);
+            } finally {
+                mPendingUri = null;
+            }
+        }
+
+        /**
+         * 关闭输出流，忽略关闭期间的异常。
+         *
+         * @param os 待关闭的输出流，可为 null
+         */
+        private void closeQuietly(OutputStream os) {
+            if (os == null) {
+                return;
+            }
+            try {
+                os.close();
+            } catch (IOException e) {
+                Log.e(TAG, e.toString());
+            }
+        }
     }
 }
 

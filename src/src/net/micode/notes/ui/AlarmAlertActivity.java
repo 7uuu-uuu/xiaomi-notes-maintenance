@@ -38,6 +38,7 @@ import net.micode.notes.data.Notes;
 import net.micode.notes.tool.DataUtils;
 
 import java.io.IOException;
+import net.micode.notes.tool.AppLanguage;
 
 
 /**
@@ -54,6 +55,15 @@ public class AlarmAlertActivity extends Activity implements OnClickListener, OnD
     private static final int SNIPPET_PREW_MAX_LEN = 60;
     // 用于循环播放系统闹钟提示音的媒体播放器实例
     MediaPlayer mPlayer;
+
+    @Override
+    /**
+     * 本次维护新增：应用内语言切换——在界面创建之前套用用户选择的界面语言
+     * （未选择时跟随系统），各 Activity 都加一遍才能让整个应用文案保持一致。
+     */
+    protected void attachBaseContext(Context newBase) {
+        super.attachBaseContext(AppLanguage.wrap(newBase));
+    }
 
     @Override
     /**

@@ -18,6 +18,7 @@ package net.micode.notes.data;
 
 import android.content.ContentValues;
 import android.content.Context;
+import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 import android.util.Log;
@@ -38,8 +39,8 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
     // SQLite 数据库文件名
     private static final String DB_NAME = "note.db";
 
-    // 当前数据库结构版本号（V9：在 V8 收藏字段基础上，新增收藏夹占位目录 -4）
-    private static final int DB_VERSION = 9;
+    // 当前数据库结构版本号（V10：在 V9 收藏夹占位目录基础上，补建 note_history 历史版本表）
+    private static final int DB_VERSION = 10;
 
     /**
      * 数据库表名常量接口，包含 note（便签/文件夹主表）、data（便签内容从表）
@@ -113,7 +114,7 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
 
     // 创建 note_history 历史版本表的 SQL 语句：主键自增，按 note_id 归属便签，保存正文快照与归档时间
     private static final String CREATE_HISTORY_TABLE_SQL =
-        "CREATE TABLE " + TABLE.HISTORY + "(" +
+        "CREATE TABLE IF NOT EXISTS " + TABLE.HISTORY + "(" +
             HistoryColumns.ID + " INTEGER PRIMARY KEY AUTOINCREMENT," +
             HistoryColumns.NOTE_ID + " INTEGER NOT NULL DEFAULT 0," +
             HistoryColumns.CONTENT + " TEXT NOT NULL DEFAULT ''," +
@@ -556,6 +557,16 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
             oldVersion++;
         }
 
+        // V9 升级至 V10：补建历史版本表（修复早期版本升级上来的库缺少 note_history 的问题）
+        if (oldVersion == 9) {
+            upgradeToV10(db);
+            oldVersion++;
+        }
+
+        // 兜底：无论走哪条升级路径，都保证历史版本表、索引与级联删除触发器存在，
+        // 且必须放在重建触发器之前，否则删除触发器会引用到不存在的表
+        ensureHistoryTable(db);
+
         if (reCreateTriggers) {
             reCreateNoteTableTriggers(db);
             reCreateDataTableTriggers(db);
@@ -636,13 +647,18 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
      * 将数据库从 V5 升级到 V6：为 note 表新增置顶标记与标签两个字段。
      * 两列都带默认值，历史数据自动补齐（全部为"未置顶、无标签"），无需回填。
      *
+     * <p>缺陷修复：早期提交（DB_VERSION=5 的版本）已把 pinned/password 写进建表语句，
+     * 却没有同步提升版本号，导致这类"版本号仍是 5、列却已存在"的历史库在升级时
+     * 执行 ALTER 会抛 "duplicate column name: pinned"，升级中断后 App 启动即闪退。
+     * 因此此处以及 V7/V8 统一改为"列不存在才添加"的幂等写法。
+     * 同时补齐该早期版本建表语句遗漏的 deleted_date 列，避免后续查询回收站时间时报列不存在。
+     *
      * @param db SQLiteDatabase 实例
      */
     private void upgradeToV6(SQLiteDatabase db) {
-        db.execSQL("ALTER TABLE " + TABLE.NOTE + " ADD COLUMN " + NoteColumns.PINNED
-                + " INTEGER NOT NULL DEFAULT 0");
-        db.execSQL("ALTER TABLE " + TABLE.NOTE + " ADD COLUMN " + NoteColumns.TAG_LABEL
-                + " TEXT NOT NULL DEFAULT ''");
+        addColumnIfMissing(db, TABLE.NOTE, NoteColumns.DELETED_DATE, "INTEGER NOT NULL DEFAULT 0");
+        addColumnIfMissing(db, TABLE.NOTE, NoteColumns.PINNED, "INTEGER NOT NULL DEFAULT 0");
+        addColumnIfMissing(db, TABLE.NOTE, NoteColumns.TAG_LABEL, "TEXT NOT NULL DEFAULT ''");
     }
 
     /**
@@ -652,8 +668,8 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
      * @param db SQLiteDatabase 实例
      */
     private void upgradeToV7(SQLiteDatabase db) {
-        db.execSQL("ALTER TABLE " + TABLE.NOTE + " ADD COLUMN " + NoteColumns.PASSWORD
-                + " TEXT NOT NULL DEFAULT ''");
+        // 缺陷修复：同 V6，早期库中 password 列可能已存在，改为幂等添加
+        addColumnIfMissing(db, TABLE.NOTE, NoteColumns.PASSWORD, "TEXT NOT NULL DEFAULT ''");
     }
 
     /**
@@ -664,8 +680,8 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
      * @param db SQLiteDatabase 实例
      */
     private void upgradeToV8(SQLiteDatabase db) {
-        db.execSQL("ALTER TABLE " + TABLE.NOTE + " ADD COLUMN " + NoteColumns.FAVORITE
-                + " INTEGER NOT NULL DEFAULT 0");
+        // 缺陷防御：与前两个版本保持一致，列已存在时跳过，保证升级链可重复执行
+        addColumnIfMissing(db, TABLE.NOTE, NoteColumns.FAVORITE, "INTEGER NOT NULL DEFAULT 0");
     }
 
     private void upgradeToV9(SQLiteDatabase db) {
@@ -674,6 +690,92 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
         values.put(NoteColumns.TYPE, Notes.TYPE_SYSTEM);
         // CONFLICT_IGNORE：重复执行或该行已存在都不会抛异常
         db.insertWithOnConflict(TABLE.NOTE, null, values, SQLiteDatabase.CONFLICT_IGNORE);
+    }
+
+    /**
+     * 将数据库从 V9 升级到 V10：补建 note_history 历史版本表。
+     *
+     * <p>缺陷修复：早期提交（DB_VERSION=5 的那批代码）建库时没有创建历史版本表，
+     * 而 V5 之后的升级分支只做 ALTER TABLE、不会补建该表，于是这类库升级到 V9 后
+     * note_history 依然不存在。{@code WorkingNote} 归档历史时的 insert 会抛异常并被
+     * catch 吞掉，表现为"历史版本功能写了代码却一直没有数据"。V10 负责把表补回来。
+     *
+     * @param db SQLiteDatabase 实例
+     */
+    private void upgradeToV10(SQLiteDatabase db) {
+        ensureHistoryTable(db);
+    }
+
+    /**
+     * 确保 note_history 表、两个查询索引与级联删除触发器都存在。
+     *
+     * <p>建表语句与索引语句均为 IF NOT EXISTS，可重复执行；触发器先查
+     * {@code sqlite_master} 再决定是否创建，避免"trigger already exists"。
+     *
+     * @param db 可写的 SQLiteDatabase 实例
+     */
+    private void ensureHistoryTable(SQLiteDatabase db) {
+        if (!objectExists(db, "table", TABLE.HISTORY)) {
+            createHistoryTable(db);
+            Log.d(TAG, "history table has been repaired on upgrade");
+        } else {
+            db.execSQL(CREATE_HISTORY_NOTE_ID_INDEX_SQL);
+            db.execSQL(CREATE_HISTORY_SAVED_DATE_INDEX_SQL);
+        }
+        if (!objectExists(db, "trigger", "delete_history_on_delete")) {
+            db.execSQL(HISTORY_DELETE_ON_NOTE_DELETE_TRIGGER);
+        }
+    }
+
+    /**
+     * 查询 sqlite_master，判断指定类型的数据库对象（表 / 触发器 / 索引）是否存在。
+     *
+     * @param db   目标数据库
+     * @param type 对象类型，取值如 table、trigger、index
+     * @param name 对象名称
+     * @return 存在返回 true
+     */
+    private boolean objectExists(SQLiteDatabase db, String type, String name) {
+        Cursor cursor = db.rawQuery(
+                "SELECT name FROM sqlite_master WHERE type=? AND name=?",
+                new String[] { type, name });
+        try {
+            return cursor.moveToFirst();
+        } finally {
+            cursor.close();
+        }
+    }
+
+    /**
+     * 向指定表添加一列，若该列已存在则跳过。
+     *
+     * <p>用于兼容历史上"已新增列但没有同步提升 DB_VERSION"的脏库：这类库的版本号
+     * 落后于真实表结构，直接 ALTER 会抛 "duplicate column name" 使整条升级链中断，
+     * 最终表现为 App 启动即崩溃。改为先查 PRAGMA table_info 再决定是否 ALTER，
+     * 可使升级路径可以重复执行而不报错。
+     *
+     * @param db     目标数据库
+     * @param table  表名
+     * @param column 列名
+     * @param type   列定义（含类型、非空与默认值），如 "INTEGER NOT NULL DEFAULT 0"
+     */
+    private void addColumnIfMissing(SQLiteDatabase db, String table, String column, String type) {
+        boolean exists = false;
+        Cursor cursor = db.rawQuery("PRAGMA table_info(" + table + ")", null);
+        try {
+            int nameIndex = cursor.getColumnIndexOrThrow("name");
+            while (cursor.moveToNext()) {
+                if (column.equalsIgnoreCase(cursor.getString(nameIndex))) {
+                    exists = true;
+                    break;
+                }
+            }
+        } finally {
+            cursor.close();
+        }
+        if (!exists) {
+            db.execSQL("ALTER TABLE " + table + " ADD COLUMN " + column + " " + type);
+        }
     }
 
 }
